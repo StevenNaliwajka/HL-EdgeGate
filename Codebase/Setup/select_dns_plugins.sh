@@ -42,6 +42,10 @@ if [ ${#DNS_PLUGINS[@]} -gt 0 ]; then
   done
 else
   # === Interactive mode ===
+  if [ ! -t 0 ]; then
+    echo "  — Skipping DNS plugin selection (non-interactive). Pass --cloudflare, --porkbun, or --all."
+    exit 0
+  fi
   echo "To enable DNS-01 certificate support, select your registrar(s):"
   while true; do
     echo

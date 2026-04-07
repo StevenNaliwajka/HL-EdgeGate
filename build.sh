@@ -11,7 +11,7 @@
 
 set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-build.sh="$(basename "${BASH_SOURCE[0]}")"
+SCRIPT_NAME="$(basename "${BASH_SOURCE[0]}")"
 
 CONFIGURE_REMOTE="git@github.com:Printect/Configure.git"
 
@@ -32,4 +32,4 @@ if [ -z "$SYS" ]; then
 fi
 
 export PROJECT_DIR="$SCRIPT_DIR"
-exec bash "$SYS/scripts/$build.sh" "$@"
+exec bash "$SYS/scripts/$SCRIPT_NAME" "$@"
