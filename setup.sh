@@ -1,30 +1,29 @@
 #!/bin/bash
+# ─────────────────────────────────────────────────────────────────────
+# setup.sh — System-managed entry point.
+# Do not edit — changes are overwritten on system sync.
+# Source: git@github.com:Printect/Configure.git
+# ─────────────────────────────────────────────────────────────────────
 
-echo "Welcome to Nginx Deployer Setup"
+set -e
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_NAME="$(basename "${BASH_SOURCE[0]}")"
 
-# Setup Configs
-bash Codebase/Setup/create_config.sh
+_find_system() {
+    local d="$SCRIPT_DIR"
+    while [ "$d" != "/" ]; do
+        [ -d "$d/.system/Configure/lib" ] && echo "$d/.system/Configure" && return
+        d="$(dirname "$d")"
+    done
+}
 
-# Make directories
-mkdir -p Certs Logs Utils
+SYS="$(_find_system)"
 
-# Install Python
-bash Codebase/Setup/install_python.sh
+if [ -z "$SYS" ]; then
+    mkdir -p "$SCRIPT_DIR/.system"
+    git clone "git@github.com:Printect/Configure.git" "$SCRIPT_DIR/.system/Configure" --quiet 2>/dev/null || true
+    SYS="$SCRIPT_DIR/.system/Configure"
+fi
 
-# Create VENV and install requirements
-bash Codebase/Setup/setup_venv.sh
-
-# Install certbot
-bash Codebase/Setup/install_certbot.sh
-
-# Install Nginx
-bash Codebase/Setup/install_nginx.sh
-
-# Install Opt Dependencies
-bash Codebase/Setup/select_dns_plugins.sh
-
-
-
-echo "Setup complete!"
-echo "Update './Config/sites.json'"
-echo "After that, deploy your configuration with ./run.sh"
+export PROJECT_DIR="$SCRIPT_DIR"
+exec bash "$SYS/scripts/$SCRIPT_NAME" "$@"
