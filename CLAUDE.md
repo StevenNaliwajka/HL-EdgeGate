@@ -41,7 +41,7 @@ Codebase/
 
 ## Do Not
 
-- Do not edit the 7 wrapper scripts
+- Do not edit the 8 wrapper scripts
 - Do not put source code outside `Codebase/`
 - Do not commit `Config/` (contains DNS credentials)
 - Do not commit `GeneratedConfs/` (generated output)
