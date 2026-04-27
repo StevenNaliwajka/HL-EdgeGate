@@ -1,43 +1,50 @@
-# Nginx Deployer
-Infrastructure as Code (IaC) style Nginx deployer + Cerbot manager
+# HL-EdgeGate
 
-## What's it used for?
+Nginx config generation and Certbot SSL management for the HL ecosystem. Reads site definitions from a single JSON file, renders Nginx configs via Jinja2 templates, and obtains / renews certificates through Certbot (DNS-01 or HTTP-01).
 
-- Dynamic Nginx config generation
-- Host or reverse proxy support
-- Automated SSL with Certbot (DNS-01)
-- DNS plugin support (Cloudflare, Porkbun)
-- Single `sites.json` config file
-- One-line setup and deployment
-- Dry run mode for previewing configs
-- Easy to version and replicate deployments
---------------
+---
 
-## Setup:
-1) Clone repo. Must be cloned out of root(/~/) for proper function.   
-/opt/ suggested.
+## Features
+
+- Single-source-of-truth `Config/sites.json` drives every config
+- Host and reverse-proxy route types, HTTP and HTTPS variants
+- DNS-01 plugin support for Cloudflare and Porkbun (wildcard certs)
+- Idempotent: re-running the pipeline just refreshes what's changed
+- Dry-run mode for previewing generated configs before deploying
+
+---
+
+## Quick Start
+
 ```bash
-sudo git clone https://github.com/StevenNaliwajka/NginxManager /opt/NginxManager
-cd /opt/NginxManager
-```
-2) Run setup
-```bash
-sudo bash setup.sh
-```
-3) Update data in ./Config/sites.json to match your intended use.
-```bash
-sudo nano /Config/site.json
+./setup.sh               # install Nginx, Certbot, Python venv, DNS plugins
+./configure.sh           # initialize Config/ and pick DNS providers
+$EDITOR Config/sites.json
+./run.sh                 # render configs → obtain certs → deploy → reload
+./run.sh --dry-run       # same pipeline, stops before deploy
+./test.sh                # run unit tests
 ```
 
-## Run:
-1) Run the program
-```bash
-sudo bash run.sh
+---
+
+## Architecture
+
+```
+Codebase/
+├── build_nginx.py      — renders Jinja2 templates into GeneratedConfs/
+├── ssl_manager.py      — orchestrates Certbot, symlinks certs, reloads Nginx
+├── deploy_configs.py   — copies GeneratedConfs/ to Nginx sites-enabled
+├── Setup/              — host install helpers (Nginx, Certbot, DNS plugins)
+├── Templates/          — Jinja2 templates: host/proxy × http/https
+└── Tests/              — pytest coverage across every module
 ```
 
+Generated output lives in `GeneratedConfs/` (gitignored). DNS provider credentials live in `Config/cloudflare.ini` and `Config/porkbun.ini` (gitignored).
 
-## Other Scripts:
-- Stop - stops the program
-```bash
-sudo bash stop.sh
-```
+---
+
+## Conventions
+
+- Site definitions: `Config/sites.json`
+- DNS credentials: `Config/{provider}.ini` — never commit
+- Do not edit the 9 wrapper scripts — project logic lives in `hooks/`
