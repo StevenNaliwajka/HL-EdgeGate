@@ -1,0 +1,80 @@
+#!/bin/bash
+# edgegate-apply -- the container's run.sh: render every vhost from Config/sites.json with the
+# templates baked into THIS image, obtain/renew certificates (certbot DNS-01, per-site
+# --config-dir under Certs/, renewing inside 30 days), install the confs into the guest's
+# /etc/nginx/sites-{available,enabled} (mounted), validate with `nginx -t`, then reload the
+# nginx in this container. Same steps, same order, same "never reload a config that fails
+# nginx -t" rule as run.sh; only the host-only bits are gone (no venv, no sudo, no
+# systemctl, no host tuning -- the guest keeps its sysctls and nginx.conf).
+#
+#   edgegate-apply              render + certs + install + nginx -t + reload
+#   edgegate-apply --no-reload  the same, without the reload (the entrypoint, before nginx)
+#   edgegate-apply --dry-run    render + certbot --dry-run (staging), install nothing
+#
+# Run it after changing Config/sites.json, and daily for renewals (a systemd timer or cron):
+#   docker exec hl-edgegate-edgegate-1 edgegate-apply
+set -euo pipefail
+shopt -s nullglob
+ROOT=/root/HL-EdgeGate
+GEN="$ROOT/GeneratedConfs"
+AVAIL=/etc/nginx/sites-available
+ENABLED=/etc/nginx/sites-enabled
+RELOAD=1; DRY=0
+for a in "$@"; do
+  case "$a" in
+    --no-reload) RELOAD=0 ;;
+    --dry-run) DRY=1 ;;
+    *) echo "edgegate-apply: unknown argument $a" >&2; exit 2 ;;
+  esac
+done
+exec 9>/run/edgegate-apply.lock
+flock -w 600 9 || { echo "another edgegate-apply is running" >&2; exit 1; }
+echo "edgegate-apply (image build $(cat /etc/edgegate-build 2>/dev/null || echo unknown))"
+rm -rf "$GEN"/*.conf
+cd "$ROOT"
+if [ "$DRY" = 1 ]; then
+  python3 -m Codebase.build_nginx --dry-run
+  echo "dry run: generated confs in $GEN, nothing installed"
+  exit 0
+fi
+python3 -m Codebase.build_nginx
+mkdir -p "$AVAIL" "$ENABLED"
+# What is installed now, so a render that fails `nginx -t` is taken back out: the entrypoint
+# then starts nginx on the last good config, and a restart never trips over the bad one.
+BACKUP="$(mktemp -d)"
+trap 'rm -rf "$BACKUP"' EXIT
+mkdir -p "$BACKUP/available" "$BACKUP/enabled"
+for f in "$AVAIL"/*.conf; do cp -a "$f" "$BACKUP/available/"; done
+for f in "$ENABLED"/*.conf; do cp -a "$f" "$BACKUP/enabled/"; done
+for f in "$AVAIL"/*.conf; do
+  n=$(basename "$f")
+  if [ ! -f "$GEN/$n" ]; then
+    echo "Removing stale config: $n"
+    rm -f "$AVAIL/$n" "$ENABLED/$n"
+  fi
+done
+for f in "$GEN"/*.conf; do
+  n=$(basename "$f")
+  echo "Deploying: $n"
+  rm -f "$ENABLED/$n" "$AVAIL/$n"
+  cp "$f" "$AVAIL/$n"
+  ln -s "$AVAIL/$n" "$ENABLED/$n"
+done
+echo "Testing Nginx configuration..."
+if ! nginx -t; then
+  echo "Nginx configuration test failed. Aborting reload." >&2
+  rm -f "$AVAIL"/*.conf "$ENABLED"/*.conf
+  for f in "$BACKUP/available"/*.conf; do cp -a "$f" "$AVAIL/"; done
+  for f in "$BACKUP/enabled"/*.conf; do cp -a "$f" "$ENABLED/"; done
+  echo "Restored the configs that were installed before this run." >&2
+  exit 1
+fi
+if [ "$RELOAD" = 1 ]; then
+  if [ -s /run/nginx.pid ] && kill -0 "$(cat /run/nginx.pid)" 2>/dev/null; then
+    nginx -s reload
+    echo "Deployment completed successfully (nginx reloaded)."
+  else
+    echo "nginx is not running in this container: nothing to reload" >&2
+    exit 1
+  fi
+fi

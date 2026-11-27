@@ -1,22 +1,9 @@
-#!/bin/bash
-# status.sh — System-managed entry point.
-# Do not edit — changes are overwritten on system sync.
-set -e
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SCRIPT_NAME="$(basename "${BASH_SOURCE[0]}")"
-CONFIGURE_REMOTE="git@github.com:Printect/Configure.git"
-_find_system() {
-    local d="$SCRIPT_DIR"
-    while [ "$d" != "/" ]; do
-        [ -d "$d/.system/Configure/lib" ] && echo "$d/.system/Configure" && return
-        d="$(dirname "$d")"
-    done
-}
-SYS="$(_find_system)"
-if [ -z "$SYS" ]; then
-    mkdir -p "$SCRIPT_DIR/.system"
-    git clone "$CONFIGURE_REMOTE" "$SCRIPT_DIR/.system/Configure" --quiet 2>/dev/null || true
-    SYS="$SCRIPT_DIR/.system/Configure"
-fi
-export PROJECT_DIR="$SCRIPT_DIR"
-exec bash "$SYS/scripts/$SCRIPT_NAME" "$@"
+#!/usr/bin/env bash
+# status.sh: is nginx up, does its config test clean, and which vhosts are live.
+cd "$(dirname "$0")" || exit 1
+if systemctl is-active --quiet nginx 2>/dev/null; then echo "nginx: running"; else echo "nginx: NOT running"; fi
+sudo nginx -t 2>&1 | tail -n 1
+n=$(find /etc/nginx/sites-enabled -name '*.conf' 2>/dev/null | wc -l)
+echo "vhosts enabled: $n"
+[ -f Config/sites.json ] && python3 -c 'import json; print("sites in Config/sites.json: %d" % len(json.load(open("Config/sites.json"))))'
+exit 0

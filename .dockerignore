@@ -1,0 +1,16 @@
+# Keep the build context small and never bake in host/runtime state.
+.git
+.venv
+__pycache__/
+*.py[cod]
+.pytest_cache/
+Config/
+Certs/
+GeneratedConfs/
+Logs/
+log/
+Utils/
+www/
+.system/
+hooks/
+*.md

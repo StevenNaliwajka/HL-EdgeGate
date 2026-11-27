@@ -1,18 +1,42 @@
+{#- Routes served by several replicas (a route's `targets`, route_rules.stamp_pools):
+    one upstream block each. Health is judged per request: a member that refuses or
+    times out hands that request to the next member (proxy_next_upstream in the
+    location) and is tried again by the next one. Nothing is remembered (max_fails=0,
+    route_rules.POOL_MAX_FAILS says why). Round robin, no stickiness: a service that
+    needs a client pinned to one replica must not ask for a pool. -#}
+{% for pool in pools | default([], true) %}
+upstream {{ pool.name }} {
+    {% for member in pool.members %}
+    server {{ member }} max_fails={{ pool.max_fails }};
+    {% endfor %}
+}
+{% endfor %}
 # HTTP-only proxy (bare + www)
 server {
     listen 80;
     server_name {{ all_domains | join(' ') }};
 
-    # Redirect bare → www
+    # Redirect bare → www (an apex only: a subdomain's two names are the same name, and
+    # redirecting it to itself looped forever)
+    {% if all_domains[0] != all_domains[1] %}
     if ($host = {{ all_domains[0] }}) {
         return 301 http://{{ all_domains[1] }}$request_uri;
     }
+    {% endif %}
 
     {% for route in routes %}
     location {{ route.location | trim }} {
+        {% if route.pool %}
+        proxy_pass {{ route.pool_scheme }}://{{ route.pool }};
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+        proxy_next_upstream_tries 2;
+        proxy_connect_timeout {{ route.pool_connect_timeout | default('3s', true) }};
+        {% else %}
         proxy_pass {{ route.target }};
+        {% endif %}
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Request-ID $request_id;
     }
     {% endfor %}
 }

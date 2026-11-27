@@ -2,8 +2,19 @@
 
 # Exit immediately on any error
 set -e
+# Empty *.conf globs expand to nothing (no sites configured yet) instead of the
+# literal pattern, so the deploy/cleanup loops below are skipped cleanly.
+shopt -s nullglob
 
 echo "Running Nginx Deployer..."
+
+# CONTAINER HOST (compose project in /srv/docker/hl-edgegate, see README.md): nginx and the
+# renderer run in the container, with the templates of the image deployed. Rendering here,
+# from this checkout, could install OLDER templates and reload a disabled unit -- so hand
+# the same job to the container's run.sh twin.
+if [ -f /srv/docker/hl-edgegate/.env ] && [ "${EDGEGATE_FORCE_NATIVE:-0}" != 1 ]; then
+  exec docker exec hl-edgegate-edgegate-1 edgegate-apply "$@"
+fi
 
 # Define paths
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,8 +22,9 @@ PROJECT_ROOT="$SCRIPT_DIR"
 VENV_PATH="$PROJECT_ROOT/.venv"
 BUILD_SCRIPT="$PROJECT_ROOT/Codebase/build_nginx.py"
 GENERATED_DIR="$PROJECT_ROOT/GeneratedConfs"
-NGINX_AVAILABLE="/etc/nginx/sites-available"
-NGINX_ENABLED="/etc/nginx/sites-enabled"
+NGINX_DIR="${EDGEGATE_NGINX_DIR:-/etc/nginx}"
+NGINX_AVAILABLE="$NGINX_DIR/sites-available"
+NGINX_ENABLED="$NGINX_DIR/sites-enabled"
 
 # Parse CLI flags
 DRY_RUN=false
@@ -31,7 +43,7 @@ done
 
 # Activate Python virtual environment
 if [ ! -d "$VENV_PATH" ]; then
-  echo "Virtual environment not found at $VENV_PATH. Please run setup_venv.sh first."
+  echo "Virtual environment not found at $VENV_PATH. Run ./setup.sh first."
   exit 1
 fi
 
@@ -44,28 +56,34 @@ rm -rf "$GENERATED_DIR"
 mkdir -p "$GENERATED_DIR"
 
 echo "Generating Nginx configuration files..."
-PYTHONPATH="$PROJECT_ROOT" python "$BUILD_SCRIPT"
-
-echo "Cleaning out old Nginx site configs..."
-
-for file in "$NGINX_AVAILABLE"/*.conf; do
-  filename=$(basename "$file")
-  if [ ! -f "$GENERATED_DIR/$filename" ]; then
-    echo "Removing stale config: $filename"
-    sudo rm -f "$NGINX_AVAILABLE/$filename"
-    sudo rm -f "$NGINX_ENABLED/$filename"
-  fi
-done
-
-
-# Deploy configs unless dry run is specified
 if [ "$DRY_RUN" = true ]; then
+  # certbot --dry-run (staging) for every certificate, and nothing installed anywhere
+  PYTHONPATH="$PROJECT_ROOT" python "$BUILD_SCRIPT" --dry-run
   echo "Dry run enabled. Skipping deployment."
   echo "Generated configs can be found in: $GENERATED_DIR"
 else
+  PYTHONPATH="$PROJECT_ROOT" python "$BUILD_SCRIPT"
   echo "Deploying configuration files to Nginx..."
 
   sudo mkdir -p "$NGINX_AVAILABLE" "$NGINX_ENABLED"
+
+  # What is installed now, so a render that fails `nginx -t` is taken back out rather than
+  # left in place for the next nginx restart (or reboot) to fail on.
+  BACKUP="$(mktemp -d)"
+  trap 'rm -rf "$BACKUP"' EXIT
+  mkdir -p "$BACKUP/available" "$BACKUP/enabled"
+  for file in "$NGINX_AVAILABLE"/*.conf; do sudo cp -a "$file" "$BACKUP/available/"; done
+  for file in "$NGINX_ENABLED"/*.conf; do sudo cp -a "$file" "$BACKUP/enabled/"; done
+
+  echo "Cleaning out old Nginx site configs..."
+  for file in "$NGINX_AVAILABLE"/*.conf; do
+    filename=$(basename "$file")
+    if [ ! -f "$GENERATED_DIR/$filename" ]; then
+      echo "Removing stale config: $filename"
+      sudo rm -f "$NGINX_AVAILABLE/$filename"
+      sudo rm -f "$NGINX_ENABLED/$filename"
+    fi
+  done
 
   for file in "$GENERATED_DIR"/*.conf; do
     filename=$(basename "$file")
@@ -81,6 +99,10 @@ else
     sudo ln -s "$NGINX_AVAILABLE/$filename" "$NGINX_ENABLED/$filename"
   done
 
+  # BBR + worker_connections: host settings the proxy depends on, re-asserted each
+  # deploy so a rebuilt host cannot quietly run on Debian's defaults.
+  sudo "$PROJECT_ROOT/Codebase/Setup/host_tuning.sh"
+
   echo "Testing Nginx configuration..."
   if sudo nginx -t; then
     echo "Reloading Nginx..."
@@ -88,6 +110,10 @@ else
     echo "Deployment completed successfully."
   else
     echo "Nginx configuration test failed. Aborting reload."
+    sudo rm -f "$NGINX_AVAILABLE"/*.conf "$NGINX_ENABLED"/*.conf
+    for file in "$BACKUP/available"/*.conf; do sudo cp -a "$file" "$NGINX_AVAILABLE/"; done
+    for file in "$BACKUP/enabled"/*.conf; do sudo cp -a "$file" "$NGINX_ENABLED/"; done
+    echo "Restored the configs that were installed before this run."
     exit 1
   fi
 fi

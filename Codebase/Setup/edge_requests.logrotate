@@ -1,0 +1,20 @@
+# Managed by HL-EdgeGate -- the structured request log (Codebase/request_log.py).
+# Daily, seven days kept, compressed. Its own stanza because the file is deliberately
+# outside the stock /var/log/nginx/*.log glob (a file matched twice is a duplicate entry).
+# delaycompress keeps yesterday's file plain for a day, so a reader that was part-way
+# through it when it rotated can finish.
+# create ... root adm, not www-data: the container holds CAP_CHOWN but not CAP_FOWNER, so
+# logrotate cannot set the mode of a file it has just given away. nginx hands the new
+# file to its worker user itself when it reopens (USR1).
+/var/log/nginx/edge_requests.jsonl {
+    daily
+    rotate 7
+    missingok
+    notifempty
+    compress
+    delaycompress
+    create 0640 root adm
+    postrotate
+        [ -s /run/nginx.pid ] && kill -USR1 "$(cat /run/nginx.pid)" 2>/dev/null || true
+    endscript
+}

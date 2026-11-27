@@ -1,35 +1,12 @@
-#!/bin/bash
-# ─────────────────────────────────────────────────────────────────────
-# configure.sh — System-managed entry point.
-#
-# Delegates to .system/Configure canonical script.
-# Project-specific logic lives in hooks/configure.sh.
-#
-# Do not edit — changes are overwritten on system sync.
-# Source: git@github.com:Printect/Configure.git
-# ─────────────────────────────────────────────────────────────────────
-
-set -e
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SCRIPT_NAME="$(basename "${BASH_SOURCE[0]}")"
-
-CONFIGURE_REMOTE="git@github.com:Printect/Configure.git"
-
-_find_system() {
-    local d="$SCRIPT_DIR"
-    while [ "$d" != "/" ]; do
-        [ -d "$d/.system/Configure/lib" ] && echo "$d/.system/Configure" && return
-        d="$(dirname "$d")"
-    done
-}
-
-SYS="$(_find_system)"
-
-if [ -z "$SYS" ]; then
-    mkdir -p "$SCRIPT_DIR/.system"
-    git clone "$CONFIGURE_REMOTE" "$SCRIPT_DIR/.system/Configure" --quiet 2>/dev/null || true
-    SYS="$SCRIPT_DIR/.system/Configure"
+#!/usr/bin/env bash
+# configure.sh: make Config/ (an example sites.json on first run), pick the DNS-01
+# plugins you need, then offer to edit sites.json.
+set -euo pipefail
+cd "$(dirname "$0")"
+[ -f Config/sites.json ] || bash Codebase/Setup/create_config.sh
+if [ -t 0 ]; then
+  bash Codebase/Setup/select_dns_plugins.sh
+  read -r -p "Edit Config/sites.json now? (y/n) " -n 1 reply; echo
+  [[ $reply =~ ^[Yy]$ ]] && "${EDITOR:-nano}" Config/sites.json
 fi
-
-export PROJECT_DIR="$SCRIPT_DIR"
-exec bash "$SYS/scripts/$SCRIPT_NAME" "$@"
+echo "Next: ./run.sh --dry-run to preview, then ./run.sh to deploy."

@@ -47,7 +47,7 @@ def test_dns01_porkbun_command(monkeypatch):
 
     site = {"domain": "test.com", "all_domains": ["test.com"]}
     run_certbot_dns01(
-        site, email="a@b.com", provider="porkbun",
+        site, email="a@example.com", provider="porkbun",
         cert_path=Path("/tmp/certs"), test_mode=False,
     )
 
@@ -61,7 +61,7 @@ def test_dns01_wildcard_adds_star_domain(monkeypatch):
 
     site = {"domain": "wild.com", "all_domains": ["wild.com"]}
     run_certbot_dns01(
-        site, email="a@b.com", provider="cloudflare",
+        site, email="a@example.com", provider="cloudflare",
         cert_path=Path("/tmp/certs"), wildcard=True, test_mode=True,
     )
 
@@ -74,7 +74,7 @@ def test_dns01_unsupported_provider(monkeypatch, capsys):
 
     site = {"domain": "x.com", "all_domains": ["x.com"]}
     result = run_certbot_dns01(
-        site, email="a@b.com", provider="route53",
+        site, email="a@example.com", provider="route53",
         cert_path=Path("/tmp/certs"),
     )
 
@@ -88,7 +88,7 @@ def test_dns01_config_and_work_dirs(monkeypatch):
     cert_path = Path("/tmp/my-certs")
     site = {"domain": "d.com", "all_domains": ["d.com"]}
     run_certbot_dns01(
-        site, email="a@b.com", provider="cloudflare",
+        site, email="a@example.com", provider="cloudflare",
         cert_path=cert_path, test_mode=True,
     )
 
@@ -108,7 +108,7 @@ def test_http01_command(monkeypatch):
     captured = _capture_cmd(monkeypatch)
 
     site = {"domain": "http.example.com", "all_domains": ["http.example.com", "www.http.example.com"]}
-    result = run_certbot_http01(site, email="admin@http.example.com", cert_path=Path("/tmp/certs"), test_mode=True)
+    result = run_certbot_http01(site, email="http-admin@example.com", cert_path=Path("/tmp/certs"), test_mode=True)
 
     assert result is True
     cmd = captured[0]
@@ -124,7 +124,7 @@ def test_http01_no_dry_run_in_live_mode(monkeypatch):
     captured = _capture_cmd(monkeypatch)
 
     site = {"domain": "live.com", "all_domains": ["live.com"]}
-    run_certbot_http01(site, email="a@b.com", cert_path=Path("/tmp/certs"), test_mode=False)
+    run_certbot_http01(site, email="a@example.com", cert_path=Path("/tmp/certs"), test_mode=False)
 
     cmd = captured[0]
     assert "--dry-run" not in cmd
@@ -137,5 +137,5 @@ def test_http01_returns_false_on_failure(monkeypatch):
     monkeypatch.setattr(subprocess, "run", fake_run)
 
     site = {"domain": "fail.com", "all_domains": ["fail.com"]}
-    result = run_certbot_http01(site, email="a@b.com", cert_path=Path("/tmp/certs"))
+    result = run_certbot_http01(site, email="a@example.com", cert_path=Path("/tmp/certs"))
     assert result is False

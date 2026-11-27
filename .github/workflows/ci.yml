@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install pytest jinja2
+      - run: python -m pytest -v Codebase/Tests
+
+  stdlib-only:
+    # what ci-test.sh runs on a box with only python3
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash ci-test.sh
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          shellcheck -S warning *.sh docker/entrypoint.sh docker/edgegate-apply Codebase/Setup/*.sh
+          python3 -m py_compile Codebase/*.py docker/health.py
+
+  image:
+    # build the container and run it end to end: render, proxy, re-render + reload,
+    # refuse a broken config
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: podman build --build-arg BUILD_SHA="$GITHUB_SHA" -t localhost/hl-edgegate:ci .
+      - run: IMAGE=localhost/hl-edgegate:ci bash ci-image-test.sh

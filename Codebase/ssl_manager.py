@@ -5,6 +5,31 @@ import os
 BASE_DIR = Path(__file__).resolve().parent
 CONFIG_DIR = BASE_DIR.parent / "Config"
 
+RENEW_DAYS = 30
+
+
+def lineage_name(site) -> str:
+    """The certbot lineage every deploy must write: live/<this>/ is what nginx and the
+    symlink step read. Without --cert-name certbot picks a lineage by EXACT name set, so
+    when the www. twin was dropped from subdomains, `-d git.x` no longer
+    matched the old [git.x, www.git.x] lineage: certbot issued into git.x-0001 and the
+    served lineage was never renewed again. Eight prod certs ran to 20 days that way."""
+    return (site.get("all_domains") or [site["domain"]])[0]
+
+
+def expires_within(chain: Path, days: int) -> bool:
+    """True if the certificate at `chain` expires within `days`, or cannot be read.
+    Unreadable answers True on purpose: the cost of a needless certbot call is a few
+    seconds, the cost of a skipped renewal is an expired certificate."""
+    try:
+        r = subprocess.run(["openssl", "x509", "-checkend", str(int(days) * 86400),
+                            "-noout", "-in", str(chain)],
+                           capture_output=True, timeout=20)
+    except Exception:
+        return True
+    return r.returncode != 0
+
+
 def get_certificate_if_needed(site, cert_path: Path, test_mode=False):
     domain = site["domain"]
     # default to single if not provided
@@ -15,10 +40,22 @@ def get_certificate_if_needed(site, cert_path: Path, test_mode=False):
     wildcard = site.get("use_wildcard", False)
 
     if cert_path.exists() and not test_mode:
-        live_path = cert_path / "live"
-        if (live_path / "fullchain.pem").exists() and (live_path / "privkey.pem").exists():
-            print(f"Certificate already exists for {domain}")
-            return
+        # certbot run with --config-dir <cert_path> writes the lineage to
+        # live/<first -d name>/, which is where build_nginx and the symlink step look.
+        # This used to test live/fullchain.pem, a path certbot never writes, so every
+        # deploy re-ran certbot for every site. THAT CALL IS THE ONLY RENEWAL THIS
+        # ESTATE HAS: the lineages live under a per-site --config-dir, which the system
+        # `certbot renew` timer never reads. So an existing cert skips certbot only while
+        # it has more than RENEW_DAYS left; inside that window certbot runs and renews.
+        lineage = all_domains[0] if all_domains else domain
+        for live_path in (cert_path / "live" / lineage, cert_path / "live"):
+            chain = live_path / "fullchain.pem"
+            if chain.exists() and (live_path / "privkey.pem").exists():
+                if not expires_within(chain, RENEW_DAYS):
+                    print(f"Certificate already exists for {domain}")
+                    return
+                print(f"[renew] {domain} expires within {RENEW_DAYS} days; running certbot")
+                break
         else:
             print(f"[!] Cert path exists but cert files are missing. Reissuing for {domain}...")
 
@@ -50,9 +87,14 @@ def run_certbot_dns01(site, email, provider, cert_path, wildcard=False, test_mod
         return False
 
     plugin_flag, creds_file = creds_map[provider]
+    # A per-site credentials file (`dns_credentials`, e.g. a second Cloudflare
+    # account's token) so a site can be certed via a DIFFERENT account.
+    _override = (site.get('dns_credentials') or '').strip()
+    if _override:
+        creds_file = CONFIG_DIR / _override
 
     domains = []
-    for d in all_domains:
+    for d in dict.fromkeys(all_domains):   # dedup: apex==www twin collapses to one -d
         domains.extend(["-d", d])
     if wildcard:
         domains.extend(["-d", f"*.{domain.lstrip('*.')}"])
@@ -68,6 +110,7 @@ def run_certbot_dns01(site, email, provider, cert_path, wildcard=False, test_mod
         "--email", email,
         *domains,
         "--config-dir", str(cert_path),
+        "--cert-name", lineage_name(site),
         "--work-dir", str(cert_path / "work"),
         "--logs-dir", str(cert_path / "logs"),
     ]
@@ -95,6 +138,7 @@ def run_certbot_http01(site, email, cert_path, test_mode=False):
         cmd.extend(["-d", d])
     cmd.extend([
         "--config-dir", str(cert_path),
+        "--cert-name", lineage_name(site),
         "--work-dir", str(cert_path / "work"),
         "--logs-dir", str(cert_path / "logs"),
     ])
@@ -132,6 +176,24 @@ def symlink_cert_to_letsencrypt(domain: str, cert_path: Path, all_domains=None):
 
 
 def reload_nginx():
+    # Allow the deployment environment to override how Nginx is reloaded.
+    #   unset  -> host behavior: `nginx -t` + `systemctl reload nginx` (default)
+    #   ""     -> skip the in-process reload (Docker: a separate container runs
+    #             Nginx and the reload is orchestrated by docker-run.sh)
+    #   <cmd>  -> run the given shell command to reload (e.g. a docker exec)
+    reload_cmd = os.environ.get("EDGEGATE_RELOAD_CMD")
+    if reload_cmd is not None:
+        if not reload_cmd.strip():
+            print("Skipping in-process Nginx reload (handled externally).")
+            return
+        print(f"Reloading Nginx via: {reload_cmd}")
+        try:
+            subprocess.run(reload_cmd, shell=True, check=True)
+            print("Nginx reloaded successfully.")
+        except subprocess.CalledProcessError as e:
+            print(f"Failed to reload Nginx: {e}")
+        return
+
     print("Reloading Nginx...")
     try:
         subprocess.run(["nginx", "-t"], check=True)

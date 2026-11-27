@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Private</title>
+<!--
+  EdgeGate 403 page for an ADDRESS denial: the route's allowlist refused where the
+  request came from (public internet, or a LAN client on a VPN-only route). No account
+  can change that, so this page must NOT offer a sign-in: on a route with no auth_request
+  gate, "Sign in" sends the visitor round a loop that always lands back here. That is
+  what a service with no login of its own would otherwise show: a sign-in prompt for
+  a login that does not exist.
+
+  Codebase/Templates/proxy_https.conf.j2 picks between the two pages: a route WITH an
+  auth_min gets 403.html (signing in may genuinely help), a route without gets this one.
+  Guarded by Codebase/Tests/test_403_page_choice.py.
+
+  Deliberately says NOTHING about what runs here or which node it is on: a denied visitor
+  learns only that the address is private. Same self-contained rules as 50x.html (no
+  external assets, prefers-color-scheme only).
+-->
+<style>
+:root{
+  color-scheme:light;
+  --bg:#f6f6f7; --surface:#ffffff; --surface-3:#f4f1f2;
+  --line:#e4e3e6;
+  --text:#1c1b1d; --text-dim:#5b5860; --text-faint:#8c8891;
+  --accent:#80213b; --accent-2:#9e2a4a; --accent-deep:#5e1729;
+  --accent-ink:#ffffff; --accent-soft:rgba(128,33,59,.09); --accent-glow:rgba(128,33,59,.18);
+  --shadow:0 1px 3px rgba(20,15,18,.08),0 4px 14px rgba(20,15,18,.05);
+  --shadow-sm:0 1px 2px rgba(20,15,18,.07);
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    color-scheme:dark;
+    --bg:#141317; --surface:#1c1b21; --surface-3:#2a2832;
+    --line:#312f3a;
+    --text:#ececee; --text-dim:#b2aeb8; --text-faint:#827e8a;
+    --accent:#e2647f; --accent-2:#d35172; --accent-deep:#b03e5e;
+    --accent-ink:#ffffff; --accent-soft:rgba(226,100,127,.16); --accent-glow:rgba(226,100,127,.30);
+    --shadow:0 1px 3px rgba(0,0,0,.55),0 8px 24px rgba(0,0,0,.45);
+    --shadow-sm:0 1px 2px rgba(0,0,0,.55);
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{
+  background:var(--bg); color:var(--text);
+  font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+  display:flex;align-items:center;justify-content:center;
+  min-height:100vh;padding:28px;
+}
+.card{
+  width:100%;max-width:520px;background:var(--surface);
+  border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);
+  padding:34px 34px 28px;
+}
+.mark{
+  width:34px;height:34px;border-radius:10px;
+  background:linear-gradient(140deg,var(--accent-2),var(--accent-deep));
+  box-shadow:0 2px 10px var(--accent-glow);
+  display:flex;align-items:center;justify-content:center;margin-bottom:20px;
+}
+.mark svg{display:block}
+h1{margin:0 0 10px;font-size:20px;font-weight:700;letter-spacing:-.01em;line-height:1.3}
+p{margin:0 0 14px;color:var(--text-dim);font-size:14.5px}
+p.last{margin-bottom:24px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.btn{
+  display:inline-flex;align-items:center;gap:8px;text-decoration:none;
+  font-size:13px;font-weight:600;color:var(--accent-ink);
+  background:linear-gradient(140deg,var(--accent-2),var(--accent-deep));
+  padding:8px 15px;border-radius:7px;box-shadow:var(--shadow-sm);
+  transition:transform .12s ease,box-shadow .15s ease;
+}
+.btn:hover{transform:translateY(-1px);box-shadow:var(--shadow)}
+.btn:active{transform:translateY(0)}
+.btn-ghost{
+  color:var(--text);background:var(--surface-3);
+  border:1px solid var(--line);box-shadow:none;
+}
+.btn-ghost:hover{color:var(--accent);background:var(--accent-soft);box-shadow:var(--shadow-sm)}
+.foot{
+  margin-top:26px;padding-top:16px;border-top:1px solid var(--line);
+  color:var(--text-faint);font-size:12.5px;
+}
+</style>
+</head>
+<body>
+  <main class="card">
+    <div class="mark" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
+           stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="10.5" width="16" height="10.5" rx="2"></rect>
+        <path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"></path>
+      </svg>
+    </div>
+    <h1>This address is private</h1>
+    <p>It isn't open to the public internet. Reaching it needs a connection from the
+       home network or its VPN.</p>
+    <p class="last">Signing in won't open this one: it is the address that is checked,
+       not the account.</p>
+    <div class="row">
+      <a class="btn" href="/">Back to the homepage</a>
+    </div>
+    <div class="foot">Think you should have access? Ask whoever gave you the link.</div>
+  </main>
+</body>
+</html>

@@ -181,3 +181,11 @@ GeneratedConfs
 Logs
 Utils
 Config
+
+# Claude Code files never belong in this repo
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+.mcp.json
+*.jsonl
+.setup-stamp

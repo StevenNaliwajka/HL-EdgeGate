@@ -1,0 +1,51 @@
+# EdgeGate on its host: the public 80/443 of every site. Set IMAGE in .env beside this
+# file (IMAGE=<registry>/hl-edgegate@sha256:...), or let your CI deploy write it.
+name: hl-edgegate
+services:
+  edgegate:
+    image: ${IMAGE:?IMAGE is written to .env by the CI deploy}
+    restart: unless-stopped
+    # HOST networking: 80/443 on the guest's own address (the router's WAN dst-nat targets
+    # it), and the client address nginx sees must be the REAL one -- the LAN/VPN allowlists,
+    # X-Real-IP to every backend and your auth service's trusted-proxy rule depend on it.
+    network_mode: host
+    # tini as PID 1: reaps the entrypoint's log-reopen loop and forwards SIGQUIT to nginx.
+    init: true
+    # Root in a container with no capabilities but these: bind 80/443, run workers as
+    # www-data (setuid/setgid, signal them), keep the Debian log/temp ownership, and read the
+    # root-only private keys. Nothing else; read-only root filesystem.
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE, SETUID, SETGID, KILL, CHOWN, DAC_OVERRIDE]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+      - /root/HL-EdgeGate/GeneratedConfs
+    volumes:
+      # The host's nginx tree: nginx.conf (host tuning), conf.d drop-ins, and
+      # sites-available/enabled (written by edgegate-apply in here).
+      - /etc/nginx:/etc/nginx
+      # Your git-ignored config: sites.json + the DNS-01 credentials.
+      - /root/HL-EdgeGate/Config:/root/HL-EdgeGate/Config:ro
+      # Every certificate lineage (certbot --config-dir per site) and the letsencrypt
+      # symlinks the vhosts name. certbot renews into these from in here.
+      - /root/HL-EdgeGate/Certs:/root/HL-EdgeGate/Certs
+      - /etc/letsencrypt:/etc/letsencrypt
+      # The edge's own error pages (installed by the renderer) and nginx's state.
+      - /var/www/edge-errors:/var/www/edge-errors
+      - /var/lib/nginx:/var/lib/nginx
+      - /var/log/nginx:/var/log/nginx
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/edgegate-health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -1,35 +1,14 @@
-#!/bin/bash
-# ─────────────────────────────────────────────────────────────────────
-# test.sh — System-managed entry point.
-#
-# Delegates to .system/Configure canonical script.
-# Project-specific logic lives in hooks/test.sh.
-#
-# Do not edit — changes are overwritten on system sync.
-# Source: git@github.com:Printect/Configure.git
-# ─────────────────────────────────────────────────────────────────────
-
-set -e
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SCRIPT_NAME="$(basename "${BASH_SOURCE[0]}")"
-
-CONFIGURE_REMOTE="git@github.com:Printect/Configure.git"
-
-_find_system() {
-    local d="$SCRIPT_DIR"
-    while [ "$d" != "/" ]; do
-        [ -d "$d/.system/Configure/lib" ] && echo "$d/.system/Configure" && return
-        d="$(dirname "$d")"
-    done
-}
-
-SYS="$(_find_system)"
-
-if [ -z "$SYS" ]; then
-    mkdir -p "$SCRIPT_DIR/.system"
-    git clone "$CONFIGURE_REMOTE" "$SCRIPT_DIR/.system/Configure" --quiet 2>/dev/null || true
-    SYS="$SCRIPT_DIR/.system/Configure"
+#!/usr/bin/env bash
+# test.sh: run the test suite in the repo's own venv (made on first use, with pytest
+# and jinja2), plus a check that Config/sites.json is valid JSON if you have one.
+set -euo pipefail
+cd "$(dirname "$0")"
+if [ ! -x .venv/bin/python ]; then
+  echo "> making .venv (pytest, jinja2)"
+  python3 -m venv .venv
+  .venv/bin/pip install --quiet pytest jinja2
 fi
-
-export PROJECT_DIR="$SCRIPT_DIR"
-exec bash "$SYS/scripts/$SCRIPT_NAME" "$@"
+if [ -f Config/sites.json ]; then
+  .venv/bin/python -c 'import json, sys; n = len(json.load(open("Config/sites.json"))); print("> Config/sites.json: %d site(s)" % n)'
+fi
+exec bash ci-test.sh

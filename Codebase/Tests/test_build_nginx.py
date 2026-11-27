@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
-from Codebase.build_nginx import build_configs, template_map
+from Codebase.build_nginx import build_configs, template_for, template_map
 
 
 def test_template_map_covers_all_combinations():
@@ -136,3 +136,52 @@ def test_host_http_template_uses_root():
     assert "root /var/www/html" in rendered
     assert "try_files" in rendered
     assert "proxy_pass" not in rendered
+
+
+# --- which template a site gets: the rule that deleted a live vhost ----------------
+# These call template_for() itself. The older tests in this file re-implement
+# `routes[0]["type"]` inline, which is why the suite was green while the real thing was
+# broken -- a test that carries its own copy of the rule cannot catch the rule changing.
+
+def test_a_redirect_route_listed_FIRST_still_yields_a_vhost():
+    """The lost-vhost regression.
+
+    A site whose first extra route is a `redirect` matched no template, so the whole
+    site was skipped, no vhost was written, and run.sh removed the working conf as
+    stale. nginx then had no server block for the name and TLS failed at SNI with
+    'unrecognized name' -- the browser just says the site cannot be loaded, and the
+    deploy still exits 0. One sub-route's type deleted an entire site."""
+    routes = [
+        {"location": "/account", "type": "redirect", "target": "https://www.example.com"},
+        {"location": "/", "type": "proxy", "target": "http://192.0.2.53:8090"},
+    ]
+    name, route_type = template_for(routes, True)
+    assert route_type == "proxy", "the ROOT route decides, not routes[0]"
+    assert name == "proxy_https.conf.j2"
+
+
+def test_the_root_route_decides_even_when_listed_last():
+    """push_edgegate appends the catch-all '/' LAST, so routes[0] is incidental
+    ordering rather than anything anyone chose."""
+    routes = [
+        {"location": "/api", "type": "proxy", "target": "http://a"},
+        {"location": "/", "type": "host", "target": "/var/www"},
+    ]
+    assert template_for(routes, True)[0] == "host_https.conf.j2"
+
+
+def test_a_site_with_no_root_route_falls_back_to_the_first():
+    routes = [{"location": "/only", "type": "proxy", "target": "http://a"}]
+    assert template_for(routes, False)[0] == "proxy_http.conf.j2"
+
+
+def test_no_routes_at_all_is_a_proxy():
+    assert template_for([], True)[0] == "proxy_https.conf.j2"
+
+
+def test_an_unknown_root_type_returns_None_so_the_caller_can_shout():
+    """None means NO VHOST. The caller must announce that loudly, because the site
+    silently disappearing from nginx is the whole failure mode."""
+    routes = [{"location": "/", "type": "nonsense", "target": "x"}]
+    name, route_type = template_for(routes, True)
+    assert name is None and route_type == "nonsense"
