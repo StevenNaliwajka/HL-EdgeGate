@@ -28,6 +28,10 @@ _spec = importlib.util.spec_from_file_location(
     "route_rules", ROOT / "Codebase" / "route_rules.py")
 route_rules = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(route_rules)
+_spec = importlib.util.spec_from_file_location(
+    "upgrade_map", ROOT / "Codebase" / "upgrade_map.py")
+upgrade_map = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(upgrade_map)
 
 A = "http://192.0.2.17:8086"
 B = "http://192.0.2.17:8087"
@@ -189,12 +193,15 @@ class TheRenderedVhost(unittest.TestCase):
             self.assertIn("listen 80;", out)
             (d / "site.conf").write_text(
                 out.replace("listen 80;", "listen unix:%s/edge.sock;" % d))
+            # the drop-in run.sh installs in conf.d: $connection_upgrade, as on a real edge
+            (d / upgrade_map.DROPIN_NAME).write_text(upgrade_map.upgrade_map_conf())
             (d / "nginx.conf").write_text(
                 "pid %s/nginx.pid;\nerror_log %s/error.log;\nevents {}\n"
                 "http {\n  access_log off;\n"
                 "  client_body_temp_path %s/b; proxy_temp_path %s/p;\n"
                 "  fastcgi_temp_path %s/f; uwsgi_temp_path %s/u; scgi_temp_path %s/s;\n"
-                "  include %s/site.conf;\n}\n" % ((d,) * 8))
+                "  include %s/%s;\n"
+                "  include %s/site.conf;\n}\n" % ((d,) * 8 + (upgrade_map.DROPIN_NAME, d)))
             r = subprocess.run([nginx, "-t", "-q", "-c", str(d / "nginx.conf"),
                                 "-e", str(d / "error.log")],
                                capture_output=True, text=True)
