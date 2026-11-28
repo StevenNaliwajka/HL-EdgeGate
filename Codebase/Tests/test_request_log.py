@@ -150,9 +150,12 @@ class TemplatesTest(unittest.TestCase):
     """Text checks on the templates (no jinja2 on the runner)."""
 
     def test_every_proxied_request_carries_the_edge_request_id_upstream(self):
+        # every route of every vhost template is rendered by Templates/_route.j2
+        src = (CODEBASE / "Templates" / "_route.j2").read_text()
+        self.assertEqual(1, src.count("proxy_set_header X-Request-ID $request_id;"))
         for name in ("proxy_https.conf.j2", "proxy_http.conf.j2"):
             src = (CODEBASE / "Templates" / name).read_text()
-            self.assertEqual(1, src.count("proxy_set_header X-Request-ID $request_id;"), name)
+            self.assertIn('{% include "_route.j2" %}', src, name)
 
     def test_no_vhost_template_declares_its_own_log(self):
         # A vhost-level access_log would REPLACE both http-level logs for that vhost.

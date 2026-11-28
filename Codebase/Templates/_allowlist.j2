@@ -1,0 +1,16 @@
+    {% if internal | default(true) %}
+    # Internal site: reachable from the LAN + VPN only; public denied.
+    # PER-USER VPN PEERS ARE NOT THE LAN. If people can issue themselves a VPN peer, put
+    # those peers in `vpn_user_range`: denied FIRST (nginx takes the first match) and let
+    # back in only on a route that sets `vpn_users`.
+    {% if vpn_user_range %}
+    deny {{ vpn_user_range }};
+    {% endif %}
+    {% for src in lan_allow %}
+    allow {{ src }};
+    {% endfor %}
+    {% for src in vpn_allow %}
+    allow {{ src }};
+    {% endfor %}
+    deny all;
+    {% endif %}

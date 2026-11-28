@@ -108,6 +108,15 @@ else
     echo "Reloading Nginx..."
     sudo systemctl reload nginx
     echo "Deployment completed successfully."
+    # HTTP-01 for a site nginx did not answer the challenge for until this reload (a new
+    # site): build_nginx installed the challenge location and left the certificate for
+    # now. Ask for it once, with that location live.
+    if [ -s "$GENERATED_DIR/.acme-pending" ] && [ "${EDGEGATE_ACME_PASS:-0}" != 1 ]; then
+      echo "HTTP-01: nginx now answers the challenge for: $(tr '\n' ' ' < "$GENERATED_DIR/.acme-pending")"
+      echo "Running a second pass to request the certificates..."
+      rm -rf "$BACKUP"
+      EDGEGATE_ACME_PASS=1 exec bash "${BASH_SOURCE[0]}" "$@"
+    fi
   else
     echo "Nginx configuration test failed. Aborting reload."
     sudo rm -f "$NGINX_AVAILABLE"/*.conf "$NGINX_ENABLED"/*.conf

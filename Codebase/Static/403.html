@@ -9,7 +9,7 @@
   EdgeGate 403 page. Two different denials land here, so the copy has to fit both
   without telling the visitor which one it was:
     * the vhost/route allowlist (LAN + WireGuard only) refused a public address;
-    * an Accounts role gate (auth_request) answered 403 because the signed-in
+    * an auth service role gate (auth_request) answered 403 because the signed-in
       account's role is below the route's auth_min.
   Deliberately says NOTHING about what runs here, which node it's on, or what role
   would be enough: a denied visitor learns only that the address is private. Same

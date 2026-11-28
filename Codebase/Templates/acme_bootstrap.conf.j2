@@ -1,0 +1,15 @@
+{#- The port-80 half of an HTTPS site that has no certificate yet and gets it by HTTP-01
+    (build_nginx). Installed and loaded first, so nginx answers the challenge for the new
+    name; the next pass asks certbot and renders the whole site. Until then the name has
+    no HTTPS server, exactly as before it had a certificate. -#}
+{% set canon = canonical | default(all_domains[1], true) %}
+# HTTP-01 bootstrap: no certificate yet for {{ all_domains | unique | join(' ') }}
+server {
+    listen 80;
+    server_name {{ all_domains | unique | join(' ') }};
+{% include "_acme.j2" %}
+    location / {
+        return 301 https://{{ canon }}$request_uri;
+    }
+    server_tokens off;  # no nginx version in the Server header or on nginx's own error pages
+}

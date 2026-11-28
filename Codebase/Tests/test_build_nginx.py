@@ -31,9 +31,10 @@ def test_build_configs_generates_output(tmp_path, monkeypatch):
     ]
     (config_dir / "sites.json").write_text(json.dumps(sites))
 
-    # Copy the real proxy_http template
-    real_template = Path(__file__).resolve().parents[1] / "Templates" / "proxy_http.conf.j2"
-    (template_dir / "proxy_http.conf.j2").write_text(real_template.read_text())
+    # Copy the real templates (a vhost template includes the shared partials)
+    real_templates = Path(__file__).resolve().parents[1] / "Templates"
+    for real_template in real_templates.glob("*.j2"):
+        (template_dir / real_template.name).write_text(real_template.read_text())
 
     import Codebase.build_nginx as mod
 
@@ -52,13 +53,12 @@ def test_build_configs_generates_output(tmp_path, monkeypatch):
             ssl_enabled = site.get("enable_ssl", False)
             routes = site.get("routes", [])
 
-            route_type = routes[0]["type"] if routes else "proxy"
-            template_name = template_map.get((route_type, ssl_enabled))
+            template_name, _ = template_for(routes, ssl_enabled)
             template = env.get_template(template_name)
 
             rendered = template.render(
                 domain=domain, all_domains=all_domains, routes=routes,
-                cert_path=None, target=None,
+                cert_path=None,
             )
 
             output_dir.mkdir(parents=True, exist_ok=True)
@@ -117,8 +117,10 @@ def test_https_template_includes_ssl_paths():
     assert "proxy_pass http://localhost:8080" in rendered
 
 
-def test_host_http_template_uses_root():
-    """The host HTTP template should use 'root' directive, not proxy_pass."""
+def test_host_http_template_serves_the_root_routes_directory():
+    """A site whose root route is `host` serves that route's directory, not proxy_pass.
+    It used to read a site-level `target` that build_nginx always passed as None, so every
+    host site rendered `root None;`."""
     from jinja2 import Environment, FileSystemLoader
 
     template_dir = Path(__file__).resolve().parents[1] / "Templates"
@@ -128,14 +130,13 @@ def test_host_http_template_uses_root():
     rendered = template.render(
         domain="static.example.com",
         all_domains=["static.example.com", "www.static.example.com"],
-        routes=[],
+        routes=[{"location": "/", "type": "host", "target": "/var/www/html"}],
         cert_path=None,
-        target="/var/www/html",
     )
 
-    assert "root /var/www/html" in rendered
-    assert "try_files" in rendered
-    assert "proxy_pass" not in rendered
+    assert "alias /var/www/html/;" in rendered
+    assert "None" not in rendered
+    assert "proxy_pass" not in rendered.split("location = /_edge/403-private.html")[1]
 
 
 # --- which template a site gets: the rule that deleted a live vhost ----------------
@@ -161,7 +162,7 @@ def test_a_redirect_route_listed_FIRST_still_yields_a_vhost():
 
 
 def test_the_root_route_decides_even_when_listed_last():
-    """push_edgegate appends the catch-all '/' LAST, so routes[0] is incidental
+    """A config generator may append the catch-all '/' LAST, so routes[0] is incidental
     ordering rather than anything anyone chose."""
     routes = [
         {"location": "/api", "type": "proxy", "target": "http://a"},

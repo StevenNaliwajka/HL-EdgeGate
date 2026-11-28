@@ -10,7 +10,7 @@ VENV_PATH="$PROJECT_ROOT/.venv"
 # Ensure venv exists
 if [ ! -d "$VENV_PATH" ]; then
   echo "Virtual environment not found at $VENV_PATH"
-  echo "Please run setup_venv.sh first."
+  echo "Please run ./setup.sh first."
   exit 1
 fi
 

@@ -1,6 +1,6 @@
 """Org gates: a route admits a caller whose ORG is entitled to a service.
 
-The estate-wide `colab` rung is retired. These tests hold the three properties the
+The old `colab` rung is retired. These tests hold the three properties the
 switch must not lose: an org gate asks the IdP about the right service, anything the
 edge does not recognise fails CLOSED (to mgmt, never open, never a dropped vhost), and
 the identity headers an upstream trusts come only from the auth subrequest.
@@ -68,20 +68,20 @@ class TheRenderedVhost(unittest.TestCase):
         return out[start:out.index("\n    }", start)]
 
     def test_one_subrequest_location_per_service_used(self):
-        out = self.render([{"location": "/dag", "auth_min": "org:dag"},
-                           {"location": "/dag/tasks", "auth_min": "org:tasks"},
-                           {"location": "/dag/x", "auth_min": "org:dag"}])
+        out = self.render([{"location": "/app", "auth_min": "org:app"},
+                           {"location": "/app/reports", "auth_min": "org:reports"},
+                           {"location": "/app/x", "auth_min": "org:app"}])
         flat = " ".join(out.split())
-        self.assertEqual(flat.count("location = /_auth_org_dag {"), 1)
-        self.assertEqual(flat.count("location = /_auth_org_tasks {"), 1)
-        self.assertIn("/account/api/verify?min=member&service=tasks;", flat)
+        self.assertEqual(flat.count("location = /_auth_org_app {"), 1)
+        self.assertEqual(flat.count("location = /_auth_org_reports {"), 1)
+        self.assertIn("/account/api/verify?min=member&service=reports;", flat)
         self.assertNotIn("_auth_colab", out)
 
     def test_every_auth_subrequest_carries_the_address_the_edge_saw(self):
         """A subrequest inherits the CLIENT's headers, so without this a client-sent
         X-Real-IP (or none, read as the edge's own LAN address) is what the IdP judges a
         LAN-only test account by. Each /_auth_* location sets it from $remote_addr."""
-        out = self.render([{"location": "/dag", "auth_min": "org:dag"},
+        out = self.render([{"location": "/app", "auth_min": "org:app"},
                            {"location": "/m", "auth_min": "mgmt"}])
         for line in out.splitlines():
             if "location = /_auth_" in line:
@@ -89,7 +89,7 @@ class TheRenderedVhost(unittest.TestCase):
         self.assertGreaterEqual(out.count("location = /_auth_"), 3)
 
     def test_no_org_route_renders_no_org_location(self):
-        out = self.render([{"location": "/blog/admin", "auth_min": "mgmt"}])
+        out = self.render([{"location": "/admin", "auth_min": "mgmt"}])
         self.assertNotIn("_auth_org_", out)
 
     def test_the_route_asks_its_own_service(self):
@@ -97,17 +97,17 @@ class TheRenderedVhost(unittest.TestCase):
         self.assertIn("auth_request /_auth_org_fileserver;", self.block(out, "/fileserver"))
 
     def test_a_gated_route_forwards_the_orgs_from_the_subrequest(self):
-        b = self.block(self.render([{"location": "/drop", "auth_min": "org:drop"}]), "/drop")
+        b = self.block(self.render([{"location": "/files", "auth_min": "org:files"}]), "/files")
         flat = " ".join(b.split())
         self.assertIn("auth_request_set $auth_orgs $upstream_http_x_account_orgs;", flat)
         self.assertIn("proxy_set_header X-Account-Orgs $auth_orgs;", flat)
         self.assertIn("proxy_set_header X-Account-Org-Roles $auth_org_roles;", flat)
 
     def test_a_gated_route_forwards_whether_the_session_passed_two_steps(self):
-        """An upstream that wants two-step (Red Ribbon's /redribbon/social) refuses
-        anything but X-Account-MFA: 1, so the edge has to carry Accounts' answer."""
-        b = self.block(self.render([{"location": "/redribbon/social", "auth_min": "org:social-review"}]),
-                       "/redribbon/social")
+        """An upstream that wants two-step (say, a staff-only /reports) refuses
+        anything but X-Account-MFA: 1, so the edge has to carry the auth service's answer."""
+        b = self.block(self.render([{"location": "/reports", "auth_min": "org:staff"}]),
+                       "/reports")
         flat = " ".join(b.split())
         self.assertIn("auth_request_set $auth_mfa $upstream_http_x_account_mfa;", flat)
         self.assertIn("proxy_set_header X-Account-MFA $auth_mfa;", flat)

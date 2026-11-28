@@ -7,13 +7,21 @@ CONFIG_DIR = BASE_DIR.parent / "Config"
 
 RENEW_DAYS = 30
 
+# HTTP-01 runs certbot --webroot: certbot writes the challenge token here and the nginx
+# that holds port 80 serves it (every port-80 server renders Templates/_acme.j2 with this
+# root). certbot --standalone would need port 80 to itself, i.e. nginx stopped.
+ACME_WEBROOT = Path(os.environ.get("EDGEGATE_ACME_DIR") or "/var/www/edge-acme")
+# certbot keeps --deploy-hook in each lineage's renewal conf, so a renewal by a plain
+# `certbot renew --config-dir ...` reloads nginx too, not only one made by a deploy.
+DEPLOY_HOOK = BASE_DIR / "Setup" / "certbot_deploy_hook.sh"
+
 
 def lineage_name(site) -> str:
     """The certbot lineage every deploy must write: live/<this>/ is what nginx and the
     symlink step read. Without --cert-name certbot picks a lineage by EXACT name set, so
     when the www. twin was dropped from subdomains, `-d git.x` no longer
     matched the old [git.x, www.git.x] lineage: certbot issued into git.x-0001 and the
-    served lineage was never renewed again. Eight prod certs ran to 20 days that way."""
+    served lineage was never renewed again. Certificates ran to 20 days left that way."""
     return (site.get("all_domains") or [site["domain"]])[0]
 
 
@@ -44,7 +52,7 @@ def get_certificate_if_needed(site, cert_path: Path, test_mode=False):
         # live/<first -d name>/, which is where build_nginx and the symlink step look.
         # This used to test live/fullchain.pem, a path certbot never writes, so every
         # deploy re-ran certbot for every site. THAT CALL IS THE ONLY RENEWAL THIS
-        # ESTATE HAS: the lineages live under a per-site --config-dir, which the system
+        # EDGE HAS: the lineages live under a per-site --config-dir, which the system
         # `certbot renew` timer never reads. So an existing cert skips certbot only while
         # it has more than RENEW_DAYS left; inside that window certbot runs and renews.
         lineage = all_domains[0] if all_domains else domain
@@ -113,6 +121,7 @@ def run_certbot_dns01(site, email, provider, cert_path, wildcard=False, test_mod
         "--cert-name", lineage_name(site),
         "--work-dir", str(cert_path / "work"),
         "--logs-dir", str(cert_path / "logs"),
+        "--deploy-hook", str(DEPLOY_HOOK),
     ]
 
     if test_mode:
@@ -126,21 +135,25 @@ def run_certbot_http01(site, email, cert_path, test_mode=False):
     domain = site["domain"]
     all_domains = site.get("all_domains", [domain])
 
+    # --webroot, not --standalone: nginx keeps port 80 and serves the token certbot
+    # writes under ACME_WEBROOT (build_nginx makes sure the running nginx has the
+    # challenge location for these names before it calls this).
     cmd = [
         "certbot", "certonly",
-        "--standalone",
+        "--webroot", "--webroot-path", str(ACME_WEBROOT),
         "--non-interactive",
         "--agree-tos",
         "--preferred-challenges", "http",
         "--email", email,
     ]
-    for d in all_domains:
+    for d in dict.fromkeys(all_domains):   # dedup: a subdomain's two names are one -d
         cmd.extend(["-d", d])
     cmd.extend([
         "--config-dir", str(cert_path),
         "--cert-name", lineage_name(site),
         "--work-dir", str(cert_path / "work"),
         "--logs-dir", str(cert_path / "logs"),
+        "--deploy-hook", str(DEPLOY_HOOK),
     ])
 
     if test_mode:

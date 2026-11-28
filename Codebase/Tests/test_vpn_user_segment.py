@@ -40,14 +40,14 @@ class Segmented(unittest.TestCase):
 
     def test_an_internal_vhost_denies_the_block_before_the_vpn_allow(self):
         out = self.render([], internal=True)
-        server = out[out.index("listen 443"):out.index("location")]
+        server = out[out.index("listen 443"):out.index("location", out.index("listen 443"))]
         self.assertDeniedFirst(server)
 
     def test_an_internal_route_denies_it_too(self):
         self.assertDeniedFirst(self.block(self.render([{"location": "/api", "internal": True}], False), "/api"))
 
     def test_a_vpn_only_route_denies_it_too(self):
-        self.assertDeniedFirst(self.block(self.render([{"location": "/me", "vpn_only": True}], False), "/me"))
+        self.assertDeniedFirst(self.block(self.render([{"location": "/ops", "vpn_only": True}], False), "/ops"))
 
     def test_an_opted_in_route_admits_it(self):
         for flag in ("internal", "vpn_only"):
@@ -62,7 +62,7 @@ class Segmented(unittest.TestCase):
 
     def test_a_public_vhost_has_no_allowlist_at_all(self):
         out = self.render([], internal=False)
-        self.assertNotIn(RANGE, out[out.index("listen 443"):out.index("location")])
+        self.assertNotIn(RANGE, out[out.index("listen 443"):out.index("location", out.index("listen 443"))])
 
 
 if __name__ == "__main__":

@@ -5,7 +5,8 @@
 # run, so the guest's /etc/nginx tree -- nginx.conf with its host tuning, any conf.d
 # drop-ins, the rendered sites -- mounts in and means the same thing), plus the
 # renderer that writes those sites: Codebase/ (build_nginx.py + the Jinja templates + the
-# error pages) with jinja2 and certbot + the Cloudflare DNS-01 plugin, as natively.
+# error pages) with jinja2 and certbot: HTTP-01 (webroot) and Cloudflare DNS-01. Debian has
+# no Porkbun plugin package, so a Porkbun DNS-01 site needs the native install (README).
 # The app lives at /root/HL-EdgeGate like the native checkout, because the rendered vhosts
 # name certificates by that absolute path (/root/HL-EdgeGate/Certs/<site>/live/...).
 # docker/entrypoint.sh renders + installs + `nginx -t`, then runs nginx in the foreground;
@@ -26,7 +27,7 @@ COPY docker/entrypoint.sh /usr/local/bin/edgegate-entrypoint
 COPY docker/health.py /usr/local/bin/edgegate-health
 RUN chmod 0755 /usr/local/bin/edgegate-apply /usr/local/bin/edgegate-entrypoint /usr/local/bin/edgegate-health \
  && rm -rf /root/HL-EdgeGate/Codebase/Tests \
- && mkdir -p /root/HL-EdgeGate/Config /root/HL-EdgeGate/Certs /root/HL-EdgeGate/GeneratedConfs /var/www/edge-errors
+ && mkdir -p /root/HL-EdgeGate/Config /root/HL-EdgeGate/Certs /root/HL-EdgeGate/GeneratedConfs /var/www/edge-errors /var/www/edge-acme
 # The reload is edgegate-apply's (nginx -t, then nginx -s reload in THIS container), not
 # ssl_manager's systemctl one.
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/root/HL-EdgeGate EDGEGATE_RELOAD_CMD=""

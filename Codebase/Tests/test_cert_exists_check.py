@@ -74,7 +74,7 @@ def test_an_unreadable_cert_goes_to_certbot(tmp_path, monkeypatch):
 
 def test_certbot_is_pinned_to_the_served_lineage(tmp_path, monkeypatch):
     """Both certbot paths must name the lineage nginx reads, or a changed name set
-    (the 2026-07-19 www. drop) forks a -0001 lineage and the served cert never renews."""
+    (dropping the www. twin of a subdomain) forks a -0001 lineage and the served cert never renews."""
     seen = []
     monkeypatch.setattr(sm.subprocess, "run",
                         lambda cmd, *a, **k: seen.append(cmd) or type("R", (), {"returncode": 0})())

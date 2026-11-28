@@ -1,0 +1,22 @@
+    # --- Sign-in gates (used only by routes carrying auth_min; inert otherwise) ---
+    # Each asks your auth service (a site's `accounts_upstream`, default 127.0.0.1:8087)
+    # GET /account/api/verify?min=<rung>[&service=<name>]: 2xx admits and names the caller
+    # in X-Account-* headers, 401 sends the visitor to sign in, 403 refuses. Every gate
+    # must ask the SAME service that issues the session cookie: one that cannot verify
+    # another's cookies fails every gated route closed, in an endless sign-in loop.
+    # X-Real-IP on the auth subrequest is the address THIS edge saw, never one the client
+    # sent: a subrequest inherits the client's headers.
+    location = /_auth_member { internal; proxy_pass http://{{ accounts_upstream | default('127.0.0.1:8087', true) }}/account/api/verify?min=member; proxy_pass_request_body off; proxy_set_header Content-Length ""; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; }
+    # ORG gates: a route admits a caller only if one of their ORGS is entitled to the
+    # service (the auth service decides). One location per service this vhost gates; the
+    # service name is validated in route_rules._SERVICE (annotate_routes stamps
+    # `org_gate`), so it can be neither a location nor a query injection.
+    {% for svc in routes | map(attribute='org_gate') | select | unique | sort %}
+    location = /_auth_org_{{ svc | replace('-', '_') }} { internal; proxy_pass http://{{ accounts_upstream | default('127.0.0.1:8087', true) }}/account/api/verify?min=member&service={{ svc }}; proxy_pass_request_body off; proxy_set_header Content-Length ""; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; }
+    {% endfor %}
+    location = /_auth_mgmt   { internal; proxy_pass http://{{ accounts_upstream | default('127.0.0.1:8087', true) }}/account/api/verify?min=mgmt;   proxy_pass_request_body off; proxy_set_header Content-Length ""; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; }
+    # Back to the page that asked for a sign-in once it is done. `from` is always LAST and
+    # read raw to the end of the query by the account page (nginx can't URL-encode, and
+    # $request_uri may carry its own `?a=1&b=2`); the page only follows a same-site path.
+    # The site itself must serve that page at /accounts (a route to your auth service).
+    location @signin { return 302 https://{{ canon }}/accounts?from=$request_uri; }

@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TEMPLATES = ROOT / "Codebase" / "Templates"
 
 
-LAN = ["192.168.20.0/24", "192.168.50.0/24"]
+LAN = ["192.168.10.0/24", "10.20.0.0/24"]
 VPN = ["10.8.0.0/24"]
 PRIVATE = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 
@@ -49,7 +49,7 @@ class RouteAllowlist(unittest.TestCase):
         self.assertNotIn("allow 10.0.0.0/8;", b)
 
     def test_a_route_can_name_its_own_vpn_sources(self):
-        b = self.block({"location": "/me", "vpn_only": True, "vpn_allow": ["192.0.2.61"]},
+        b = self.block({"location": "/admin", "vpn_only": True, "vpn_allow": ["192.0.2.61"]},
                        vpn_allow=VPN)
         self.assertIn("allow 192.0.2.61;", b)
         self.assertNotIn("allow 10.8.0.0/24;", b)
@@ -57,12 +57,12 @@ class RouteAllowlist(unittest.TestCase):
 
     def test_a_vpn_only_route_without_any_vpn_admits_nobody(self):
         """No vpn_allow anywhere: fail closed rather than open."""
-        b = self.block({"location": "/me", "vpn_only": True})
+        b = self.block({"location": "/admin", "vpn_only": True})
         self.assertNotIn("allow ", b)
         self.assertIn("deny all;", b)
 
     def test_a_public_route_gets_no_allowlist(self):
-        self.assertNotIn("allow ", self.block({"location": "/blog"}))
+        self.assertNotIn("allow ", self.block({"location": "/about"}))
 
 
 class SiteAllowlist(unittest.TestCase):

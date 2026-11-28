@@ -1,0 +1,10 @@
+    # HTTP-01 challenges: certbot --webroot writes the token under this root and Let's
+    # Encrypt fetches it over port 80, so a certificate is issued and renewed while nginx
+    # keeps the port (Codebase/ssl_manager.py). `allow all`: an internal site's allowlist
+    # must not refuse the CA. Nothing but the challenge files is ever written here.
+    location ^~ /.well-known/acme-challenge/ {
+        allow all;
+        root {{ acme_root | default('/var/www/edge-acme', true) }};
+        default_type text/plain;
+        try_files $uri =404;
+    }

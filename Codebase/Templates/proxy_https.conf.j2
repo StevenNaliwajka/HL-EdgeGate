@@ -1,4 +1,9 @@
-{#- Who an `internal` site or route admits besides the VPN (a site's `lan_allow`,
+{#- A site served over HTTPS. Also the HTTPS template of a site whose root route is a
+    `host` route (host_https.conf.j2 includes this file): every route type renders in the
+    route loop below (Templates/_route.j2), so a site may mix proxy, host and redirect
+    routes whatever its root route is.
+
+    Who an `internal` site or route admits besides the VPN (a site's `lan_allow`,
     default: the private ranges). Narrow it to the subnets you trust: a whole /16 often
     also holds guest Wi-Fi and phones. -#}
 {% set lan_allow = lan_allow | default(['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'], true) %}
@@ -6,46 +11,21 @@
     default: list your WireGuard subnet here. `vpn_user_range` (optional) is a part of it
     for per-user peers, denied unless a route opts in with `vpn_users`. -#}
 {% set vpn_allow = vpn_allow | default([], true) %}
-{#- A route's read-only git credential (route_rules.read_auth): which clients get it,
-    and the Authorization each request goes upstream with -- theirs, unless it is a git
-    fetch of this path from an allowed address that brought none. Names carry the
-    domain and the route's place: maps live at http level, shared by every vhost. -#}
-{% for route in routes if route.read_auth %}
-{% set ra = 'edge_ra_' ~ (all_domains[1] | replace('.', '_') | replace('-', '_')) ~ '_' ~ loop.index %}
-geo $remote_addr ${{ ra }}_src {
-    default 0;
-    {% for src in route.read_auth.allow %}
-    {{ src }} 1;
-    {% endfor %}
-}
-map "${{ ra }}_src:$http_authorization:$arg_service:$uri" ${{ ra }} {
-    default $http_authorization;
-    "~^1::(git-upload-pack)?:.*/(info/refs|git-upload-pack)$" "{{ route.read_auth.basic }}";
-}
-{% endfor %}
-{#- Routes served by several replicas (a route's `targets`, route_rules.stamp_pools):
-    one upstream block each. Health is judged per request: a member that refuses or
-    times out hands that request to the next member (proxy_next_upstream in the
-    location) and is tried again by the next one. Nothing is remembered (max_fails=0,
-    route_rules.POOL_MAX_FAILS says why). Round robin, no stickiness: a service that
-    needs a client pinned to one replica must not ask for a pool. -#}
-{% for pool in pools | default([], true) %}
-upstream {{ pool.name }} {
-    {% for member in pool.members %}
-    server {{ member }} max_fails={{ pool.max_fails }};
-    {% endfor %}
-}
-{% endfor %}
+{% include "_top.j2" %}
 {#- The name the site lives at: www. for an apex domain, unless the site says its apex is
     canonical (`"canonical": "apex"`, build_nginx: a site whose apps and webhooks call the bare
     name, where a 301 would turn their POSTs into GETs). The other name redirects to it. -#}
 {% set canon = canonical | default(all_domains[1], true) %}
 {% set other = all_domains[1] if canon == all_domains[0] else all_domains[0] %}
-# HTTP -> HTTPS redirect
+# HTTP -> HTTPS redirect (and the HTTP-01 challenge, which must stay on port 80)
 server {
     listen 80;
     server_name {{ all_domains | unique | join(' ') }};
-    return 301 https://{{ canon }}$request_uri;
+{% include "_acme.j2" %}
+    location / {
+        return 301 https://{{ canon }}$request_uri;
+    }
+    server_tokens off;  # no nginx version in the Server header or on nginx's own error pages
 }
 
 {% if all_domains[0] != all_domains[1] %}
@@ -56,6 +36,7 @@ server {
     ssl_certificate {{ cert_path }}/live/{{ all_domains[0] | lower }}/fullchain.pem;
     ssl_certificate_key {{ cert_path }}/live/{{ all_domains[0] | lower }}/privkey.pem;
     return 301 https://{{ canon }}$request_uri;
+    server_tokens off;  # no nginx version in the Server header or on nginx's own error pages
 }
 {% endif %}
 
@@ -69,207 +50,14 @@ server {
 
     client_max_body_size 0;
 
-    {% if internal | default(true) %}
-    # Internal site: reachable from the LAN + VPN only; public denied.
-    # PER-USER VPN PEERS ARE NOT THE LAN. If people can issue themselves a VPN peer, put
-    # those peers in `vpn_user_range`: denied FIRST (nginx takes the first match) and let
-    # back in only on a route that sets `vpn_users`.
-    {% if vpn_user_range %}
-    deny {{ vpn_user_range }};
-    {% endif %}
-    {% for src in lan_allow %}
-    allow {{ src }};
-    {% endfor %}
-    {% for src in vpn_allow %}
-    allow {{ src }};
-    {% endfor %}
-    deny all;
-    {% endif %}
+{% include "_allowlist.j2" %}
 
-    # --- Sign-in gates (used only by routes carrying auth_min; inert otherwise) ---
-    # Each asks your auth service (a site's `accounts_upstream`, default 127.0.0.1:8087)
-    # GET /account/api/verify?min=<rung>[&service=<name>]: 2xx admits and names the caller
-    # in X-Account-* headers, 401 sends the visitor to sign in, 403 refuses. Every gate
-    # must ask the SAME service that issues the session cookie: one that cannot verify
-    # another's cookies fails every gated route closed, in an endless sign-in loop.
-    # X-Real-IP on the auth subrequest is the address THIS edge saw, never one the client
-    # sent: a subrequest inherits the client's headers.
-    location = /_auth_member { internal; proxy_pass http://{{ accounts_upstream | default('127.0.0.1:8087', true) }}/account/api/verify?min=member; proxy_pass_request_body off; proxy_set_header Content-Length ""; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; }
-    # ORG gates: a route admits a caller only if one of their ORGS is entitled to the
-    # service (the auth service decides). One location per service this vhost gates; the
-    # service name is validated in route_rules._SERVICE (annotate_routes stamps
-    # `org_gate`), so it can be neither a location nor a query injection.
-    {% for svc in routes | map(attribute='org_gate') | select | unique | sort %}
-    location = /_auth_org_{{ svc | replace('-', '_') }} { internal; proxy_pass http://{{ accounts_upstream | default('127.0.0.1:8087', true) }}/account/api/verify?min=member&service={{ svc }}; proxy_pass_request_body off; proxy_set_header Content-Length ""; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; }
-    {% endfor %}
-    location = /_auth_mgmt   { internal; proxy_pass http://{{ accounts_upstream | default('127.0.0.1:8087', true) }}/account/api/verify?min=mgmt;   proxy_pass_request_body off; proxy_set_header Content-Length ""; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; }
-    # Back to the page that asked for a sign-in once it is done. `from` is always LAST and
-    # read raw to the end of the query by the account page (nginx can't URL-encode, and
-    # $request_uri may carry its own `?a=1&b=2`); the page only follows a same-site path.
-    location @signin { return 302 https://{{ canon }}/accounts?from=$request_uri; }
+{% include "_auth_locations.j2" %}
 
-    # --- Branded gateway error pages (Codebase/Static, installed to /var/www/edge-errors) ---
-    # `internal` = reachable ONLY through an error_page internal redirect, never as a
-    # direct URL. try_files' =CODE fallback means a missing/unreadable file degrades to
-    # nginx's stock page (today's behaviour) instead of a misleading 404.
-    # The pages are self-contained (inline CSS+SVG): an external asset would be proxied
-    # right back to the upstream that just failed.
-    # `allow all` is what makes the 403 page actually render, and it costs nothing: any
-    # allow/deny in a location REPLACES the inherited list, so without it the vhost's own
-    # LAN+VPN allowlist above re-denies the internal redirect into this location -- the
-    # allowlist blocking its own error page. `recursive_error_pages` is off, so that second
-    # denial just yields nginx's stock 403. Safe because `internal` already makes these
-    # unreachable except through an error_page redirect (a direct fetch is a 404, tested).
-    location = /_edge/50x.html { internal; allow all; root /var/www/edge-errors; try_files /50x.html =502; }
-    location = /_edge/403.html { internal; allow all; root /var/www/edge-errors; try_files /403.html =403; }
-    # Two 403 pages, because there are two unrelated reasons to be refused and only one of
-    # them can be fixed by signing in. A route with an auth_min gets 403.html, which offers
-    # a sign-in; a route gated only by address gets 403-private.html, which does not. One
-    # shared page would tell every visitor of a service with NO login of any kind to sign
-    # in, which is a loop that always ends back on this page.
-    location = /_edge/403-private.html { internal; allow all; root /var/www/edge-errors; try_files /403-private.html =403; }
+{% include "_error_pages.j2" %}
 
     {% for route in routes %}
-    {% if route.type == 'redirect' %}
-    # 301 redirect this path-prefix to another origin (e.g. a service's new home on
-    # another domain). $request_uri preserves the full path + query, so /store/foo?x
-    # lands on {{ route.target }}/store/foo?x.
-    location {{ route.location | trim }} {
-        return 301 {{ route.target }}$request_uri;
-    }
-    {% else %}
-    location {{ route.location | trim }} {
-        {% if route.satisfy %}
-        # EITHER gate below admits this request, instead of both being required. Set
-        # per route (`satisfy_any`), and stamped only when the route really carries BOTH
-        # an address gate and a role gate -- Codebase/route_rules.satisfy_mode. A file
-        # drop is the case it exists for: reachable from the LAN with no sign-in, and by
-        # a signed-in user from anywhere, without everyone needing a VPN peer.
-        #
-        # When both refuse, the phase returns the LAST refusal, so the visitor gets the
-        # auth challenge (401 -> @signin) rather than a bare address 403. That is the
-        # useful direction: signing in is the thing they can actually do.
-        satisfy {{ route.satisfy }};
-        {% endif %}
-        {% if route.vpn_only %}
-        # VPN-only path: reachable ONLY through the VPN -- the rest of the LAN is denied
-        # too. This works when the tunnel is ROUTED, not masqueraded, so a tunnelled
-        # request arrives from the client's own VPN address. If your VPN gateway
-        # masquerades, list its LAN address in the route's `vpn_allow` as well.
-        {% if vpn_user_range and not route.vpn_users %}
-        # per-user VPN peers are segmented out unless this route opts in (vpn_users)
-        deny {{ vpn_user_range }};
-        {% endif %}
-        {% for src in route.vpn_allow | default(vpn_allow, true) %}
-        allow {{ src }};
-        {% endfor %}
-        deny all;
-        {% elif route.internal %}
-        # internal-only path: LAN + WireGuard VPN; public denied.
-        {% if vpn_user_range and not route.vpn_users %}
-        deny {{ vpn_user_range }};
-        {% endif %}
-        # vpn_users: per-user VPN peers are admitted here too (the org gate decides who)
-        # the LAN + VPN: see lan_allow / vpn_allow at the top of this template
-        {% for src in lan_allow %}
-        allow {{ src }};
-        {% endfor %}
-        {% for src in vpn_allow %}
-        allow {{ src }};
-        {% endfor %}
-        deny all;
-        {% endif %}
-        {% if route.auth_min %}
-        # access gate '{{ route.auth_min }}': a role rung, or an org entitled to a service
-        auth_request /{{ route.auth_gate | default('_auth_mgmt', true) }};
-        error_page 401 = @signin;
-        # forward the signed-in identity from the auth subrequest to the upstream
-        # (overwrites any client-supplied value, so it can't be spoofed on a gated route).
-        # X-Account-Orgs is the tenancy boundary: the orgs through which THIS caller may
-        # use THIS service. An upstream shows those orgs' data and nothing else.
-        # X-Account-MFA is Accounts' "1" for a session that passed two steps (or a
-        # passkey), else "0": an upstream that wants two-step refuses anything but "1".
-        auth_request_set $auth_email     $upstream_http_x_account_email;
-        auth_request_set $auth_name      $upstream_http_x_account_name;
-        auth_request_set $auth_role      $upstream_http_x_account_role;
-        auth_request_set $auth_orgs      $upstream_http_x_account_orgs;
-        auth_request_set $auth_org_roles $upstream_http_x_account_org_roles;
-        auth_request_set $auth_mfa       $upstream_http_x_account_mfa;
-        proxy_set_header X-Account-Email     $auth_email;
-        proxy_set_header X-Account-Name      $auth_name;
-        proxy_set_header X-Account-Role      $auth_role;
-        proxy_set_header X-Account-Orgs      $auth_orgs;
-        proxy_set_header X-Account-Org-Roles $auth_org_roles;
-        proxy_set_header X-Account-MFA       $auth_mfa;
-        {% else %}
-        # Ungated route: nothing vouched for an identity, so a client-supplied one is
-        # dropped rather than passed through as if the edge had checked it. (An empty
-        # proxy_set_header value removes the header.)
-        proxy_set_header X-Account-Email     "";
-        proxy_set_header X-Account-Name      "";
-        proxy_set_header X-Account-Role      "";
-        proxy_set_header X-Account-Orgs      "";
-        proxy_set_header X-Account-Org-Roles "";
-        proxy_set_header X-Account-MFA       "";
-        {% endif %}
-        # Branded fail pages for the errors NGINX ITSELF generates: 502/503/504 when the
-        # upstream is down/refusing/timed out, 500 on an internal fault, 403 from the
-        # allowlist or an auth_request role refusal. `proxy_intercept_errors` stays OFF
-        # (the default), so an upstream's OWN 404/500 -- and every JSON API error body --
-        # still passes through untouched; turning it on here would replace each service's
-        # error pages and hand HTML to API clients.
-        #
-        # These MUST stay per-route and never move to server/http level. `error_page` is
-        # inherited by any location that doesn't set its own, which would include the
-        # /_auth_* subrequest locations above -- and an Accounts 502/403 rewritten into a
-        # 200 HTML page reads to auth_request as "authorized", failing every role gate
-        # OPEN. Here the internal redirect happens on the MAIN request only, after the
-        # subrequest has already decided, so a refusal stays a refusal (status preserved:
-        # no `=` on these directives).
-        error_page 500 502 503 504 /_edge/50x.html;
-        error_page 403 /_edge/{{ route.error_page_403 | default('403-private.html', true) }};
-        {% if route.pool %}
-        # Several replicas ({{ route.pool }}, top of this file). A member that cannot be
-        # reached, or answers 502/503/504, hands the request to the next one, once. nginx
-        # never re-sends a request it has already sent that is not safe to repeat (POST,
-        # PATCH, ...), so a write is not applied twice; one that could not even connect
-        # was never sent and does move on.
-        proxy_pass {{ route.pool_scheme }}://{{ route.pool }};
-        proxy_next_upstream error timeout http_502 http_503 http_504;
-        proxy_next_upstream_tries 2;
-        proxy_connect_timeout {{ route.pool_connect_timeout | default('3s', true) }};
-        {% else %}
-        proxy_pass {{ route.target }};
-        {% endif %}
-        {% if route.read_auth %}
-        {% set ns = namespace(n=0) %}
-        {% for r in routes if r.read_auth %}{% set ns.n = ns.n + 1 %}{% if r is sameas route %}{% set ns.mine = ns.n %}{% endif %}{% endfor %}
-        # git fetches of this path from read_auth's addresses get its read-only credential
-        # when they bring none (the map above); everything else keeps its own.
-        proxy_set_header Authorization $edge_ra_{{ all_domains[1] | replace('.', '_') | replace('-', '_') }}_{{ ns.mine }};
-        {% endif %}
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        # The id this request has in the edge's request log (Codebase/request_log.py), so
-        # an upstream's own log line can be joined to it. Always the edge's: a client's
-        # own X-Request-ID is replaced, never trusted.
-        proxy_set_header X-Request-ID $request_id;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection $connection_upgrade;
-        {% if route.stream %}
-        # streaming route: turn OFF buffering both ways so a long-lived MJPEG response
-        # (multipart/x-mixed-replace, e.g. a live camera) flows
-        # frame-by-frame instead of being spooled here -- otherwise the customer sees a
-        # stalled image. The long read timeout below keeps the connection open.
-        proxy_buffering off;
-        proxy_request_buffering off;
-        {% endif %}
-        proxy_read_timeout 3600s;
-        proxy_send_timeout 3600s;
-    }
-    {% endif %}
+{% include "_route.j2" %}
     {% endfor %}
+    server_tokens off;  # no nginx version in the Server header or on nginx's own error pages
 }

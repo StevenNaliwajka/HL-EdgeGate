@@ -1,0 +1,33 @@
+{#- http-level blocks a vhost needs before its servers (included at the top of every
+    vhost template; reads the including template's `routes` and `pools`).
+
+    A route's read-only git credential (route_rules.read_auth): which clients get it,
+    and the Authorization each request goes upstream with -- theirs, unless it is a git
+    fetch of this path from an allowed address that brought none. Names carry the
+    domain and the route's place: maps live at http level, shared by every vhost. -#}
+{% for route in routes if route.read_auth %}
+{% set ra = 'edge_ra_' ~ (all_domains[1] | replace('.', '_') | replace('-', '_')) ~ '_' ~ loop.index %}
+geo $remote_addr ${{ ra }}_src {
+    default 0;
+    {% for src in route.read_auth.allow %}
+    {{ src }} 1;
+    {% endfor %}
+}
+map "${{ ra }}_src:$http_authorization:$arg_service:$uri" ${{ ra }} {
+    default $http_authorization;
+    "~^1::(git-upload-pack)?:.*/(info/refs|git-upload-pack)$" "{{ route.read_auth.basic }}";
+}
+{% endfor %}
+{#- Routes served by several replicas (a route's `targets`, route_rules.stamp_pools):
+    one upstream block each. Health is judged per request: a member that refuses or
+    times out hands that request to the next member (proxy_next_upstream in the
+    location) and is tried again by the next one. Nothing is remembered (max_fails=0,
+    route_rules.POOL_MAX_FAILS says why). Round robin, no stickiness: a service that
+    needs a client pinned to one replica must not ask for a pool. -#}
+{% for pool in pools | default([], true) %}
+upstream {{ pool.name }} {
+    {% for member in pool.members %}
+    server {{ member }} max_fails={{ pool.max_fails }};
+    {% endfor %}
+}
+{% endfor %}

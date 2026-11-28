@@ -23,7 +23,7 @@ def error_page_403(route):
 
       * the route's allowlist refused the client's address (public internet, or a plain
         LAN client on a vpn_only route). No account changes that.
-      * an Accounts role gate (auth_request) answered 403 because the signed-in account
+      * an auth service role gate (auth_request) answered 403 because the signed-in account
         ranks below the route's auth_min. Signing in as someone else can fix that.
 
     A route only has the second kind if it declares an auth_min, so that is the test.
@@ -254,3 +254,57 @@ def annotate_routes(routes):
         route["org_gate"] = org_service(route)
         route["read_auth"] = read_auth(route)
     return routes
+
+
+ROUTE_TYPES = ("proxy", "host", "redirect")
+# Route keys that restrict who reaches a route. None of them may be silently dropped.
+GATE_KEYS = ("internal", "vpn_only", "vpn_users", "auth_min", "satisfy_any", "read_auth")
+_HOST_DIR = re.compile(r"^/[^\s;{}'\"\\$]*$")
+_REDIRECT_TO = re.compile(r"^https?://[^\s;{}'\"\\$]+$")
+
+
+def site_problems(site):
+    """Why build_nginx must REFUSE this site (no vhost, said out loud), or [] when it can
+    be rendered as written.
+
+    Every key that restricts access is either rendered by every template or refused here:
+    a gate that is quietly left out serves the route open, which is the one outcome a gate
+    exists to prevent. Refused:
+
+      * `auth_min` on a site without `enable_ssl`: the sign-in would run over plain HTTP,
+        so the session cookie (and the password on the sign-in page) crosses the network
+        in clear text. `internal`, `vpn_only` and `canonical` DO work over HTTP and are
+        rendered there.
+      * a gate key on a `redirect` route: nginx answers `return` in its rewrite phase,
+        BEFORE any allow/deny or auth_request runs, so the gate could never apply.
+      * a route type the templates do not know, a `host` target that is not an absolute
+        directory path, a `redirect` target that is not an http(s) URL: each would render
+        a vhost that fails `nginx -t` or does something else than asked.
+    """
+    problems = []
+    ssl = bool((site or {}).get("enable_ssl"))
+    for route in (site or {}).get("routes") or []:
+        loc = str(route.get("location", "")).strip() or "(no location)"
+        kind = route.get("type", "proxy")
+        target = str(route.get("target") or "").strip()
+        if kind not in ROUTE_TYPES:
+            problems.append("route %s: unknown type %r (proxy, host or redirect)" % (loc, kind))
+            continue
+        if route.get("auth_min") and not ssl:
+            problems.append(
+                "route %s: auth_min on a site without enable_ssl -- a sign-in over plain "
+                "HTTP sends the session cookie in clear text; set enable_ssl: true" % loc)
+        if kind == "redirect":
+            gates = [k for k in GATE_KEYS if route.get(k)]
+            if gates:
+                problems.append(
+                    "route %s: %s on a redirect route would never run (nginx answers the "
+                    "redirect before any access check); gate the target instead"
+                    % (loc, ", ".join(gates)))
+            if not _REDIRECT_TO.match(target):
+                problems.append("route %s: a redirect target must be an http(s) URL, got %r"
+                                % (loc, target))
+        if kind == "host" and not _HOST_DIR.match(target):
+            problems.append("route %s: a host target must be an absolute directory path, "
+                            "got %r" % (loc, target))
+    return problems

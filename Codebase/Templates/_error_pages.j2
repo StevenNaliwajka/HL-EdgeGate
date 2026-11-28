@@ -1,0 +1,20 @@
+    # --- Branded gateway error pages (Codebase/Static, installed to /var/www/edge-errors) ---
+    # `internal` = reachable ONLY through an error_page internal redirect, never as a
+    # direct URL. try_files' =CODE fallback means a missing/unreadable file degrades to
+    # nginx's stock page (today's behaviour) instead of a misleading 404.
+    # The pages are self-contained (inline CSS+SVG): an external asset would be proxied
+    # right back to the upstream that just failed.
+    # `allow all` is what makes the 403 page actually render, and it costs nothing: any
+    # allow/deny in a location REPLACES the inherited list, so without it the vhost's own
+    # LAN+VPN allowlist above re-denies the internal redirect into this location -- the
+    # allowlist blocking its own error page. `recursive_error_pages` is off, so that second
+    # denial just yields nginx's stock 403. Safe because `internal` already makes these
+    # unreachable except through an error_page redirect (a direct fetch is a 404, tested).
+    location = /_edge/50x.html { internal; allow all; root /var/www/edge-errors; try_files /50x.html =502; }
+    location = /_edge/403.html { internal; allow all; root /var/www/edge-errors; try_files /403.html =403; }
+    # Two 403 pages, because there are two unrelated reasons to be refused and only one of
+    # them can be fixed by signing in. A route with an auth_min gets 403.html, which offers
+    # a sign-in; a route gated only by address gets 403-private.html, which does not. One
+    # shared page would tell every visitor of a service with NO login of any kind to sign
+    # in, which is a loop that always ends back on this page.
+    location = /_edge/403-private.html { internal; allow all; root /var/www/edge-errors; try_files /403-private.html =403; }

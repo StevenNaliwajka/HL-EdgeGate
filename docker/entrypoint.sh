@@ -28,4 +28,10 @@ fi
     logrotate -s /var/lib/nginx/edge-requests.logrotate.status \
       /root/HL-EdgeGate/Codebase/Setup/edge_requests.logrotate || true
   done ) &
+# A new HTTP-01 site: the apply above installed its challenge location but could not ask
+# for the certificate before nginx served it. Once nginx is up, apply again (which asks).
+if [ -s /root/HL-EdgeGate/GeneratedConfs/.acme-pending ]; then
+  ( for _ in $(seq 1 60); do [ -s /run/nginx.pid ] && break; sleep 1; done
+    edgegate-apply || echo "!! the HTTP-01 pass after start failed; the next edgegate-apply retries" >&2 ) &
+fi
 exec nginx -g 'daemon off;'

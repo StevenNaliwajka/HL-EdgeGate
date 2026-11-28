@@ -8,7 +8,9 @@
 # systemctl, no host tuning -- the guest keeps its sysctls and nginx.conf).
 #
 #   edgegate-apply              render + certs + install + nginx -t + reload
-#   edgegate-apply --no-reload  the same, without the reload (the entrypoint, before nginx)
+#   edgegate-apply --no-reload  the same, without the reload (the entrypoint, before nginx;
+#                               it runs a plain edgegate-apply once nginx is up when an
+#                               HTTP-01 certificate is still waiting for that)
 #   edgegate-apply --dry-run    render + certbot --dry-run (staging), install nothing
 #
 # Run it after changing Config/sites.json, and daily for renewals (a systemd timer or cron):
@@ -30,7 +32,7 @@ done
 exec 9>/run/edgegate-apply.lock
 flock -w 600 9 || { echo "another edgegate-apply is running" >&2; exit 1; }
 echo "edgegate-apply (image build $(cat /etc/edgegate-build 2>/dev/null || echo unknown))"
-rm -rf "$GEN"/*.conf
+rm -rf "$GEN"/*.conf "$GEN/.acme-pending"
 cd "$ROOT"
 if [ "$DRY" = 1 ]; then
   python3 -m Codebase.build_nginx --dry-run
@@ -73,6 +75,13 @@ if [ "$RELOAD" = 1 ]; then
   if [ -s /run/nginx.pid ] && kill -0 "$(cat /run/nginx.pid)" 2>/dev/null; then
     nginx -s reload
     echo "Deployment completed successfully (nginx reloaded)."
+    # HTTP-01 for a site nginx did not answer the challenge for until this reload (a new
+    # site): ask for its certificate once, now that the challenge location is live.
+    if [ -s "$GEN/.acme-pending" ] && [ "${EDGEGATE_ACME_PASS:-0}" != 1 ]; then
+      echo "HTTP-01: nginx now answers the challenge for: $(tr '\n' ' ' < "$GEN/.acme-pending")"
+      rm -rf "$BACKUP"
+      EDGEGATE_ACME_PASS=1 exec "$0" "$@"
+    fi
   else
     echo "nginx is not running in this container: nothing to reload" >&2
     exit 1

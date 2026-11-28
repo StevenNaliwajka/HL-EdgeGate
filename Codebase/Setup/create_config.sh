@@ -10,27 +10,38 @@ mkdir -p "$TARGET_DIR"
 read -r -d '' JSON_CONTENT << 'EOF'
 [
   {
-    "domain": "gifs.example.com",
-    "dns_provider": "cloudflare",
+    "domain": "files.example.com",
+    "internal": false,
     "routes": [
       {
         "location": "/",
         "type": "host",
-        "target": "/var/www/gifs.example.com/gifs"
+        "target": "/var/www/files.example.com"
       }
     ],
     "enable_ssl": true,
     "cert_plugin": "dns-01",
+    "dns_provider": "cloudflare",
     "cert_email": "admin@example.com"
   },
   {
-    "domain": "gifs.example.com",
-    "dns_provider": "porkbun",
+    "domain": "app.example.com",
+    "internal": false,
     "routes": [
       {
         "location": "/",
+        "type": "proxy",
+        "target": "http://localhost:5000"
+      },
+      {
+        "location": "/downloads",
         "type": "host",
-        "target": "/var/www/gifs.example.com/gifs"
+        "target": "/var/www/downloads"
+      },
+      {
+        "location": "/old-docs",
+        "type": "redirect",
+        "target": "https://docs.example.com"
       }
     ],
     "enable_ssl": true,
@@ -39,12 +50,12 @@ read -r -d '' JSON_CONTENT << 'EOF'
   },
   {
     "domain": "api.example.net",
-    "dns_provider": "manual",
+    "internal": true,
     "routes": [
       {
         "location": "/",
         "type": "proxy",
-        "target": "http://localhost:5000"
+        "target": "http://localhost:5001"
       }
     ],
     "enable_ssl": false

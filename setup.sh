@@ -16,8 +16,7 @@ systemctl enable --now nginx
 [ -d .venv ] || python3 -m venv .venv
 . .venv/bin/activate
 pip install --quiet --upgrade pip
-pip install --quiet jinja2
-[ -f requirements.txt ] && pip install --quiet -r requirements.txt || true
+pip install --quiet -r Codebase/Setup/requirements.txt
 
 # Ensure a site manifest exists so run.sh's builder doesn't crash on a fresh box
 # (empty list = no vhosts generated; edit Config/sites.json to add domains).

@@ -23,6 +23,8 @@ services:
       - /run
       - /tmp
       - /root/HL-EdgeGate/GeneratedConfs
+      # HTTP-01 challenge tokens: certbot (in here) writes them, nginx (in here) serves them
+      - /var/www/edge-acme
     volumes:
       # The host's nginx tree: nginx.conf (host tuning), conf.d drop-ins, and
       # sites-available/enabled (written by edgegate-apply in here).

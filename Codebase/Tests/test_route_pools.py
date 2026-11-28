@@ -34,7 +34,7 @@ B = "http://192.0.2.17:8087"
 
 
 def pooled(**kw):
-    return dict({"location": "/dag/tasks", "type": "proxy", "target": A,
+    return dict({"location": "/app/reports", "type": "proxy", "target": A,
                  "targets": [A, B]}, **kw)
 
 
@@ -113,7 +113,9 @@ class TheRenderedVhost(unittest.TestCase):
             routes=routes, pools=pools, cert_path="/fake/cert", internal=False)
 
     def _block(self, out, location):
-        start = out.index("location %s {" % location)
+        # in the site's main server, the last one (a port-80 redirect server above it
+        # has a `location /` of its own)
+        start = out.index("location %s {" % location, out.rindex("\nserver {"))
         return out[start:out.index("\n    }", start)]
 
     def test_the_pool_and_its_route_in_both_templates(self):
@@ -124,13 +126,13 @@ class TheRenderedVhost(unittest.TestCase):
             up = up[:up.index("}")]
             # No failure accounting: a member marked failed sat out its window even
             # after it was back, and two restarts in a row (a rolling deploy) left
-            # "no live upstreams": 502 for 11 of 20 requests on the prod edge.
+            # "no live upstreams": 502 for 11 of 20 requests during a rolling deploy.
             self.assertIn("server 192.0.2.17:8086 max_fails=0;", up)
             self.assertIn("server 192.0.2.17:8087 max_fails=0;", up)
             self.assertNotIn("fail_timeout", up)
             # at http level: before the first server block
             self.assertLess(out.index("upstream " + name), out.index("server {"))
-            block = self._block(out, "/dag/tasks")
+            block = self._block(out, "/app/reports")
             self.assertIn("proxy_pass http://%s;" % name, block)
             self.assertNotIn("proxy_pass http://192.0.2.17", block)
             self.assertIn("proxy_next_upstream error timeout http_502 http_503 http_504;",
@@ -146,18 +148,18 @@ class TheRenderedVhost(unittest.TestCase):
 
     def test_a_pooled_route_keeps_its_gate_and_its_socket_headers(self):
         out = self.render([pooled(auth_min="org:tasks"), {"location": "/"}])
-        block = self._block(out, "/dag/tasks")
+        block = self._block(out, "/app/reports")
         self.assertIn("auth_request /_auth_org_tasks;", block)
         self.assertIn("proxy_set_header Upgrade $http_upgrade;", block)
         self.assertIn("proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;", block)
 
     def test_no_pool_renders_as_it_always_did(self):
         for template in ("proxy_https.conf.j2", "proxy_http.conf.j2"):
-            plain = self.render([{"location": "/dag/tasks", "target": A},
+            plain = self.render([{"location": "/app/reports", "target": A},
                                  {"location": "/"}], template=template)
             self.assertNotRegex(plain, r"(?m)^\s*upstream \S+ \{")
             self.assertNotIn("proxy_next_upstream", plain)
-            self.assertIn("proxy_pass %s;" % A, self._block(plain, "/dag/tasks"))
+            self.assertIn("proxy_pass %s;" % A, self._block(plain, "/app/reports"))
             # and without the `pools` argument at all (an older caller)
             routes = route_rules.annotate_routes([{"location": "/", "type": "proxy",
                                                    "target": A}])
@@ -170,7 +172,7 @@ class TheRenderedVhost(unittest.TestCase):
         out = self.render([pooled(targets=[A, "http://192.0.2.17:8087/x"]),
                            {"location": "/"}])
         self.assertNotIn("upstream edge_pool", out)
-        self.assertIn("proxy_pass %s;" % A, self._block(out, "/dag/tasks"))
+        self.assertIn("proxy_pass %s;" % A, self._block(out, "/app/reports"))
 
     def test_nginx_itself_accepts_the_rendered_vhost(self):
         nginx = shutil.which("nginx") or (
@@ -178,7 +180,7 @@ class TheRenderedVhost(unittest.TestCase):
         if not nginx:
             self.skipTest("no nginx binary on this box; the rendered text is read above")
         out = self.render([pooled(auth_min="org:tasks"),
-                           pooled(location="/dag/tasks/internal", internal=True),
+                           pooled(location="/app/reports/internal", internal=True),
                            {"location": "/"}], template="proxy_http.conf.j2")
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)

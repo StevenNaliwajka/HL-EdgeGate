@@ -1,6 +1,6 @@
 """A refusal must not advise something that cannot work.
 
-/me has no login of any kind. Its 403 came from the route's address allowlist, but the
+A file share at /files has no login of any kind. Its 403 came from the route's address allowlist, but the
 single shared 403 page offered a "Sign in" button, so the only thing anyone who was not
 on the VPN ever saw was a sign-in prompt for a service with no accounts: press it, sign
 in, come back, get the same page.
@@ -28,20 +28,20 @@ _spec.loader.exec_module(route_rules)
 class TheRule(unittest.TestCase):
     def test_a_route_with_a_role_gate_offers_signin(self):
         self.assertEqual(
-            route_rules.error_page_403({"location": "/pcb", "internal": True,
-                                        "auth_min": "org:pcb"}),
+            route_rules.error_page_403({"location": "/reports", "internal": True,
+                                        "auth_min": "org:reports"}),
             "403.html")
 
     def test_a_route_gated_only_by_address_does_not(self):
-        for route in ({"location": "/me", "internal": True},
-                      {"location": "/me", "internal": True, "vpn_only": True},
+        for route in ({"location": "/files", "internal": True},
+                      {"location": "/files", "internal": True, "vpn_only": True},
                       {"location": "/claude"},
                       {}):
             self.assertEqual(route_rules.error_page_403(route), "403-private.html",
                              "route %r has no auth_min, so signing in cannot help" % route)
 
     def test_annotate_stamps_every_route(self):
-        routes = [{"location": "/me"}, {"location": "/pcb", "auth_min": "org:pcb"}]
+        routes = [{"location": "/files"}, {"location": "/reports", "auth_min": "org:reports"}]
         route_rules.annotate_routes(routes)
         self.assertEqual([r["error_page_403"] for r in routes],
                          ["403-private.html", "403.html"])
@@ -92,19 +92,19 @@ class TheRenderedVhost(unittest.TestCase):
             routes=routes, cert_path="/fake/cert")
 
     def test_each_route_gets_the_page_the_rule_chose(self):
-        out = self.render([{"location": "/me", "type": "proxy",
+        out = self.render([{"location": "/files", "type": "proxy",
                             "target": "http://198.51.100.25:8092", "internal": True}])
         self.assertIn("error_page 403 /_edge/403-private.html;", out)
         self.assertNotIn("error_page 403 /_edge/403.html;", out)
 
-        out = self.render([{"location": "/pcb", "type": "proxy",
+        out = self.render([{"location": "/reports", "type": "proxy",
                             "target": "http://198.51.100.27:8093", "internal": True,
-                            "auth_min": "org:pcb"}])
+                            "auth_min": "org:reports"}])
         self.assertIn("error_page 403 /_edge/403.html;", out)
         self.assertNotIn("error_page 403 /_edge/403-private.html;", out)
 
     def test_both_error_page_locations_are_served(self):
-        out = self.render([{"location": "/me", "type": "proxy",
+        out = self.render([{"location": "/files", "type": "proxy",
                             "target": "http://x", "internal": True}])
         for name in ("403.html", "403-private.html"):
             self.assertIn("location = /_edge/%s {" % name, out)

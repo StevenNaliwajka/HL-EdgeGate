@@ -1,6 +1,6 @@
 """A gated page that bounces you to sign in gets you back afterwards.
 
-@signin carries the original request URI as ?from=, LAST, because the account page (/accounts since 2026-10-15; /account 301s there) reads
+@signin carries the original request URI as ?from=, LAST, because the account page (/accounts) reads
 it raw to the end of the query (nginx can't URL-encode, and the URI may carry its own
 `?a=1&b=2`). The account page only follows a same-site path, so this can't redirect
 anywhere the vhost doesn't serve.

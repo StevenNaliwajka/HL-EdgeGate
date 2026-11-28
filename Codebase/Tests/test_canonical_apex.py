@@ -1,9 +1,9 @@
 """`"canonical": "apex"`: a site served at its bare name, with www. redirecting to it.
 
 The default (www. canonical, the bare name redirecting) stays as it was for every other site.
-example.net and example.org need the reverse: the Red Ribbon app and Stripe's webhook POST
-to the bare name, and a 301 turns a POST into a GET, so through this edge licenses and payments
-would fail while the site is failed over to the rack.
+Some sites need the reverse: a desktop app or a payment provider's webhook POSTs to the
+bare name, and a 301 turns a POST into a GET, so through this edge those requests would
+fail.
 """
 import pathlib
 import sys
@@ -49,7 +49,8 @@ class TheRenderedVhost(unittest.TestCase):
         self.assertIn("server_name www.example.org; ssl_certificate /fake/cert/live/example.org/fullchain.pem; "
                       "ssl_certificate_key /fake/cert/live/example.org/privkey.pem; return 301 https://example.org$request_uri;", out)
         self.assertIn("# Main HTTPS proxy server { listen 443 ssl; server_name example.org;", out)
-        self.assertIn("server_name example.org www.example.org; return 301 https://example.org$request_uri;", out)
+        # port 80: every name goes to the canonical one (the HTTP-01 challenge aside)
+        self.assertIn("location / { return 301 https://example.org$request_uri; }", out)
         self.assertNotIn("return 301 https://www.example.org", out)
 
     def test_without_it_the_vhost_is_what_it_always_was(self):

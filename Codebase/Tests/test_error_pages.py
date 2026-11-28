@@ -4,7 +4,7 @@ Two things here are load-bearing for security, not cosmetics:
 
 1. `error_page` must stay INSIDE the per-route location blocks. nginx inherits it into
    any location that doesn't define its own, which would include the /_auth_*
-   auth_request subrequest locations -- and an Accounts 502/403 rewritten into a 200
+   auth_request subrequest locations -- and an auth service 502/403 rewritten into a 200
    HTML page reads to auth_request as "authorized", failing every role gate OPEN.
 2. The server-level LAN+VPN allowlist is guarded by `internal | default(true)`, so
    build_nginx has to pass `internal` explicitly. When it didn't, every vhost got
@@ -63,10 +63,10 @@ def test_error_pages_are_not_at_server_level():
 
 
 def test_auth_subrequest_locations_carry_no_error_page():
-    """A 502 from the Accounts upstream must stay a 502 inside the subrequest, or
+    """A 502 from the auth service must stay a 502 inside the subrequest, or
     auth_request reads the substituted 200 page as a successful authorization."""
     rendered = render(routes=[{"location": "/", "type": "proxy",
-                              "target": "http://192.0.2.1:8080", "auth_min": "org:pcb"}])
+                              "target": "http://192.0.2.1:8080", "auth_min": "org:reports"}])
     for line in rendered.splitlines():
         if line.strip().startswith("location = /_auth_"):
             assert "error_page" not in line, line
@@ -100,13 +100,13 @@ def test_handler_locations_are_internal_with_a_stock_fallback():
         # missing file must degrade to nginx's stock error, never a bogus 404
         assert "try_files" in handler and "=" in handler, handler
         # without this the vhost's LAN allowlist re-denies the internal redirect and
-        # blocks its own 403 page (verified on the dev twin: stock 153-byte body)
+        # blocks its own 403 page (nginx then serves its stock 153-byte page)
         assert "allow all;" in handler, handler
 
 
 def test_redirect_routes_get_no_error_pages():
     """A `return 301` route never reaches an upstream, so it has nothing to fail."""
-    rendered = render(routes=[{"location": "/store", "type": "redirect",
+    rendered = render(routes=[{"location": "/shop", "type": "redirect",
                                "target": "https://www.example.edu"}])
     assert GATEWAY_CODES not in rendered
 
