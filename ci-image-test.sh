@@ -11,6 +11,17 @@ d=$(mktemp -d)
 cleanup() { podman rm -f "$name" >/dev/null 2>&1 || true; podman unshare rm -rf "$d" 2>/dev/null || rm -rf "$d"; }
 # shellcheck disable=SC2154  # rc is assigned inside the trap string
 trap 'rc=$?; [ "$rc" = 0 ] || podman logs --tail 60 "$name" 2>&1 | sed "s/^/  | /"; cleanup' EXIT
+# The client. Normally curl from here to the port the edge publishes on this host's loopback.
+# When podman runs elsewhere (CONTAINER_HOST: a GitHub runner container driving its host's
+# podman, behind a fence that keeps jobs off the host's loopback) that port is not on this
+# loopback, so the same requests go from a curl container in the edge container's own network:
+# nginx sees them from 127.0.0.1 either way, as through rootless podman's published port.
+CURL_IMAGE="${CURL_IMAGE:-docker.io/curlimages/curl:8.11.1}"
+hc() {
+  if [ -z "${CONTAINER_HOST:-}" ]; then curl "$@"; return; fi
+  podman run --rm --network "container:$name" "$CURL_IMAGE" curl "${@//127.0.0.1:${port}/127.0.0.1:80}"
+}
+if [ -n "${CONTAINER_HOST:-}" ]; then podman pull -q "$CURL_IMAGE" >/dev/null; fi
 # two tiny backends INSIDE the edge container's own loopback (python3 is in the image), so
 # the test does not depend on how this runner's podman reaches the host
 bp2=$(( bp + 1 )); bp3=$(( bp + 2 ))
@@ -40,13 +51,13 @@ podman run -d --log-driver k8s-file --name "$name" -p "127.0.0.1:${port}:80" --r
   "$IMAGE" >/dev/null
 podman exec -d "$name" sh -c "mkdir -p /tmp/a /tmp/b && echo backend-ok > /tmp/a/index.html && echo backend-two > /tmp/b/index.html && cd /tmp/a && exec python3 -m http.server $bp --bind 127.0.0.1"
 podman exec -d "$name" sh -c "sleep 1; cd /tmp/b && exec python3 -m http.server $bp2 --bind 127.0.0.1"
-body=$(curl -fsS --retry 30 --retry-delay 1 --retry-all-errors --connect-timeout 2 \
+body=$(hc -fsS --retry 30 --retry-delay 1 --retry-all-errors --connect-timeout 2 \
   -H 'Host: app.edge.test' "http://127.0.0.1:${port}/")
 [ "$body" = backend-ok ] || { echo "proxy did not reach the backend: $body"; exit 1; }
 echo "proxied through the rendered vhost OK"
 # the Server header names no version (a proxied 200 and a proxied 404; nginx answers with its own)
 for path in / /nosuch-but-proxied/; do
-  srv=$(curl -sS -o /dev/null -D - -H 'Host: app.edge.test' "http://127.0.0.1:${port}${path}" \
+  srv=$(hc -sS -o /dev/null -D - -H 'Host: app.edge.test' "http://127.0.0.1:${port}${path}" \
     | tr -d '\r' | sed -n 's/^[Ss]erver: //p')
   [ "$srv" = nginx ] || { echo "the edge names its version: Server: $srv ($path)"; exit 1; }
 done
@@ -60,13 +71,13 @@ class H(http.server.BaseHTTPRequestHandler):
         b = '|'.join(str(self.headers.get(k)) for k in ('X-Forwarded-Host', 'X-Forwarded-Port', 'X-Forwarded-Prefix', 'Forwarded', 'X-Forwarded-Proto')).encode()
         self.send_response(200); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
 http.server.HTTPServer(('127.0.0.1', $bp3), H).serve_forever()"
-fwd=$(curl -fsS --retry 10 --retry-delay 1 --retry-all-errors -H 'Host: app.edge.test' \
+fwd=$(hc -fsS --retry 10 --retry-delay 1 --retry-all-errors -H 'Host: app.edge.test' \
   -H 'X-Forwarded-Host: forged.invalid' -H 'X-Forwarded-Port: 4443' -H 'X-Forwarded-Prefix: /evil' \
   -H 'X-Forwarded-Proto: https' -H 'Forwarded: host=forged.invalid' "http://127.0.0.1:${port}/hdr/")
 [ "$fwd" = "app.edge.test|80|None|None|http" ] || { echo "the edge passed a client's forwarding headers on: $fwd"; exit 1; }
 echo "forwarding headers are the edge's own OK"
 # the request log: that request is one JSON line naming the vhost, with a path and no query
-curl -fsS -o /dev/null -H 'Host: app.edge.test' "http://127.0.0.1:${port}/?token=SECRET-IN-QUERY"
+hc -fsS -o /dev/null -H 'Host: app.edge.test' "http://127.0.0.1:${port}/?token=SECRET-IN-QUERY"
 podman exec "$name" cat /var/log/nginx/edge_requests.jsonl | python3 -c '
 import json, sys
 rows = [json.loads(l) for l in sys.stdin if l.strip()]
@@ -88,7 +99,7 @@ site "$bp2"
 podman exec "$name" edgegate-apply
 # a reload is asynchronous (new workers take over gracefully): give it a few seconds
 got=""; for _ in $(seq 1 20); do
-  got=$(curl -fsS -H 'Host: app.edge.test' "http://127.0.0.1:${port}/" || true)
+  got=$(hc -fsS -H 'Host: app.edge.test' "http://127.0.0.1:${port}/" || true)
   [ "$got" = backend-two ] && break; sleep 0.5
 done
 [ "$got" = backend-two ] || { echo "apply did not re-render + reload (got: $got)"; podman exec "$name" grep proxy_pass /etc/nginx/sites-enabled/app.edge.test.conf; exit 1; }
@@ -100,7 +111,7 @@ if podman exec "$name" edgegate-apply >/dev/null 2>&1; then echo "apply reloaded
 # ...and the vhosts installed before it are put back, not left half-replaced
 podman exec "$name" test -L /etc/nginx/sites-enabled/app.edge.test.conf || { echo "a refused apply left no vhost"; exit 1; }
 rm -f "$d/etc-nginx/conf.d/zz-broken.conf"
-[ "$(curl -fsS -H 'Host: app.edge.test' "http://127.0.0.1:${port}/")" = backend-ok ] || { echo "edge stopped serving"; exit 1; }
+[ "$(hc -fsS -H 'Host: app.edge.test' "http://127.0.0.1:${port}/")" = backend-ok ] || { echo "edge stopped serving"; exit 1; }
 # Every template and route type through the real nginx: a plain-HTTP site mixing proxy, host
 # and redirect routes, a plain-HTTP site whose root route is host, and an HTTPS site (an apex,
 # so both names) whose root route is host. edgegate-apply only reloads what passes nginx -t.
@@ -127,9 +138,9 @@ podman exec "$name" nginx -t 2>/dev/null || { echo "nginx -t fails on the render
 for f in app.edge.test static.edge.test tls.test; do
   podman exec "$name" test -L "/etc/nginx/sites-enabled/$f.conf" || { echo "$f not installed"; exit 1; }
 done
-get() { curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' -H "Host: $1" "http://127.0.0.1:${port}$2"; }
+get() { hc -sS -o /dev/null -w '%{http_code} %{redirect_url}' -H "Host: $1" "http://127.0.0.1:${port}$2"; }
 got=""; for _ in $(seq 1 20); do
-  got=$(curl -fsS -H 'Host: app.edge.test' "http://127.0.0.1:${port}/files/f.txt" || true)
+  got=$(hc -fsS -H 'Host: app.edge.test' "http://127.0.0.1:${port}/files/f.txt" || true)
   [ "$got" = file-ok ] && break; sleep 0.5
 done
 [ "$got" = file-ok ] || { echo "a host sub-route did not serve its directory: $got"; exit 1; }
@@ -138,8 +149,8 @@ done
   || { echo "/files is not sent to /files/: $(get app.edge.test /files)"; exit 1; }
 [ "$(get app.edge.test '/old/x?y=1')" = "301 https://example.org/old/x?y=1" ] \
   || { echo "a redirect route: $(get app.edge.test '/old/x?y=1')"; exit 1; }
-[ "$(curl -fsS -H 'Host: app.edge.test' "http://127.0.0.1:${port}/")" = backend-ok ] || { echo "the proxy root route"; exit 1; }
-[ "$(curl -fsS -H 'Host: static.edge.test' "http://127.0.0.1:${port}/")" = site-ok ] || { echo "a host root route"; exit 1; }
+[ "$(hc -fsS -H 'Host: app.edge.test' "http://127.0.0.1:${port}/")" = backend-ok ] || { echo "the proxy root route"; exit 1; }
+[ "$(hc -fsS -H 'Host: static.edge.test' "http://127.0.0.1:${port}/")" = site-ok ] || { echo "a host root route"; exit 1; }
 # the HTTPS host site, asked inside the container (only port 80 is published)
 tls=$(podman exec "$name" python3 -c '
 import socket, ssl
