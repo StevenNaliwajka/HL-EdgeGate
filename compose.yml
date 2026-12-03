@@ -1,11 +1,13 @@
-# EdgeGate on its host: the public 80/443 of every site. Set IMAGE in .env beside this
-# file (IMAGE=<registry>/hl-edgegate@sha256:...), or let your CI deploy write it.
+# EdgeGate on its host: the public 80/443 of every site. Build the image locally and set
+# IMAGE=localhost/hl-edgegate in .env beside this file (or a registry image by digest).
+# Config/ and Certs/ are read from EDGEGATE_HOST_DIR (default /root/HL-EdgeGate), which
+# can also be set in that .env.
 name: hl-edgegate
 services:
   edgegate:
-    image: ${IMAGE:?IMAGE is written to .env by the CI deploy}
+    image: ${IMAGE:?set IMAGE in .env, e.g. IMAGE=localhost/hl-edgegate after a local build}
     restart: unless-stopped
-    # HOST networking: 80/443 on the guest's own address (the router's WAN dst-nat targets
+    # HOST networking: 80/443 on the host's own address (forward your router's 80/443 to
     # it), and the client address nginx sees must be the REAL one -- the LAN/VPN allowlists,
     # X-Real-IP to every backend and your auth service's trusted-proxy rule depend on it.
     network_mode: host
@@ -30,10 +32,10 @@ services:
       # sites-available/enabled (written by edgegate-apply in here).
       - /etc/nginx:/etc/nginx
       # Your git-ignored config: sites.json + the DNS-01 credentials.
-      - /root/HL-EdgeGate/Config:/root/HL-EdgeGate/Config:ro
+      - ${EDGEGATE_HOST_DIR:-/root/HL-EdgeGate}/Config:/root/HL-EdgeGate/Config:ro
       # Every certificate lineage (certbot --config-dir per site) and the letsencrypt
       # symlinks the vhosts name. certbot renews into these from in here.
-      - /root/HL-EdgeGate/Certs:/root/HL-EdgeGate/Certs
+      - ${EDGEGATE_HOST_DIR:-/root/HL-EdgeGate}/Certs:/root/HL-EdgeGate/Certs
       - /etc/letsencrypt:/etc/letsencrypt
       # The edge's own error pages (installed by the renderer) and nginx's state.
       - /var/www/edge-errors:/var/www/edge-errors

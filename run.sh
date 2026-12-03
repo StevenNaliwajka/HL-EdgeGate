@@ -8,12 +8,18 @@ shopt -s nullglob
 
 echo "Running Nginx Deployer..."
 
-# CONTAINER HOST (compose project in /srv/docker/hl-edgegate, see README.md): nginx and the
-# renderer run in the container, with the templates of the image deployed. Rendering here,
-# from this checkout, could install OLDER templates and reload a disabled unit -- so hand
-# the same job to the container's run.sh twin.
-if [ -f /srv/docker/hl-edgegate/.env ] && [ "${EDGEGATE_FORCE_NATIVE:-0}" != 1 ]; then
-  exec docker exec hl-edgegate-edgegate-1 edgegate-apply "$@"
+# CONTAINER HOST (compose project in $EDGEGATE_COMPOSE_DIR, default /opt/hl-edgegate, see
+# README.md): nginx and the renderer run in the container, with the templates of the image
+# deployed. Rendering here, from this checkout, could install OLDER templates and reload a
+# disabled unit -- so hand the same job to the container's run.sh twin. The location the
+# README used to give (/srv/docker/hl-edgegate) is still recognised.
+COMPOSE_DIR="${EDGEGATE_COMPOSE_DIR:-/opt/hl-edgegate}"
+if [ -z "${EDGEGATE_COMPOSE_DIR:-}" ] && [ ! -f "$COMPOSE_DIR/.env" ] && [ -f /srv/docker/hl-edgegate/.env ]; then
+  COMPOSE_DIR=/srv/docker/hl-edgegate
+fi
+if [ -f "$COMPOSE_DIR/.env" ] && [ "${EDGEGATE_FORCE_NATIVE:-0}" != 1 ]; then
+  cd "$COMPOSE_DIR"
+  exec docker compose exec -T edgegate edgegate-apply "$@"
 fi
 
 # Define paths

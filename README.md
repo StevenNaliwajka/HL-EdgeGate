@@ -54,18 +54,20 @@ Every certbot call also stores a deploy hook (`Codebase/Setup/certbot_deploy_hoo
 
 The image holds Debian's nginx, the renderer, and certbot for HTTP-01 and Cloudflare DNS-01. **It has no Porkbun plugin** (Debian doesn't package one): a Porkbun DNS-01 site needs the native install, and in the container its certbot call fails and the site is skipped. Your config, certificates and `/etc/nginx` stay on the host and are mounted in (see `compose.yml`).
 
+The container reads `Config/` and `Certs/` from a native checkout on the host at `/root/HL-EdgeGate` (where `./configure.sh` writes them); if yours is elsewhere, set `EDGEGATE_HOST_DIR` in the compose `.env`. The commands below use Docker; with Podman, run `podman build` and `podman compose` instead (rootful, for host networking on 80/443).
+
 ```bash
-podman build -t hl-edgegate .            # or docker build
-mkdir -p /srv/docker/hl-edgegate && cp compose.yml /srv/docker/hl-edgegate/
-echo "IMAGE=localhost/hl-edgegate" > /srv/docker/hl-edgegate/.env
-cd /srv/docker/hl-edgegate && docker compose up -d
-docker exec hl-edgegate-edgegate-1 edgegate-apply            # = ./run.sh, after a sites.json change
-docker exec hl-edgegate-edgegate-1 edgegate-apply --dry-run  # certbot staging
-docker exec hl-edgegate-edgegate-1 edgegate-apply --no-reload  # everything but the reload (the entrypoint uses this before nginx starts)
-docker exec hl-edgegate-edgegate-1 edgegate-health --serve   # every name answers TLS with a valid cert
+docker build -t localhost/hl-edgegate .
+mkdir -p /opt/hl-edgegate && cp compose.yml /opt/hl-edgegate/
+echo "IMAGE=localhost/hl-edgegate" > /opt/hl-edgegate/.env
+cd /opt/hl-edgegate && docker compose up -d
+docker compose exec edgegate edgegate-apply              # = ./run.sh, after a sites.json change
+docker compose exec edgegate edgegate-apply --dry-run    # certbot staging
+docker compose exec edgegate edgegate-apply --no-reload  # everything but the reload (the entrypoint uses this before nginx starts)
+docker compose exec edgegate edgegate-health --serve     # every name answers TLS with a valid cert
 ```
 
-At start the container renders from `Config/sites.json` with the image's own templates. If the render fails, it serves the last config that passed `nginx -t`. If a new HTTP-01 site is waiting for its first certificate, the entrypoint runs `edgegate-apply` again once nginx is up. Run `edgegate-apply` daily (from a systemd timer or cron) to renew certificates. Once `/srv/docker/hl-edgegate/.env` exists, `./run.sh` on that host hands off to the container, so it never renders with an older checkout's templates.
+At start the container renders from `Config/sites.json` with the image's own templates. If the render fails, it serves the last config that passed `nginx -t`. If a new HTTP-01 site is waiting for its first certificate, the entrypoint runs `edgegate-apply` again once nginx is up. Run `edgegate-apply` daily (from a systemd timer or cron) to renew certificates. Once `/opt/hl-edgegate/.env` exists (or `.env` in `EDGEGATE_COMPOSE_DIR`), `./run.sh` on that host hands off to the container, so it never renders with an older checkout's templates.
 
 `ci-image-test.sh` checks a built image end to end with rootless podman. It renders a site and proxies a request through it. It checks the `Server` header and the forwarding headers, re-renders and reloads live, and confirms a broken config is refused. It also runs host, proxy and redirect routes over HTTP and HTTPS through `nginx -t` and real requests, and gets a new HTTP-01 site its first certificate with nginx running.
 
@@ -99,6 +101,8 @@ A list of sites:
   }
 ]
 ```
+
+The addresses and ranges above (`192.0.2.x`, `192.168.10.0/24`, `10.8.0.0/24`) are placeholders: put your own backends, LAN and VPN ranges there.
 
 | Site key | Meaning |
 |---|---|
@@ -189,7 +193,9 @@ Every request is also written to `/var/log/nginx/edge_requests.jsonl` as one JSO
 | `EDGEGATE_ERROR_DIR` | `/var/www/edge-errors` | the renderer | Where the error pages are copied. The vhosts serve them from `/var/www/edge-errors`, so change it only for tests. |
 | `EDGEGATE_ACME_DIR` | `/var/www/edge-acme` | the renderer, certbot | The HTTP-01 webroot certbot writes to and the port-80 servers serve from. |
 | `EDGEGATE_RELOAD_CMD` | unset | `ssl_manager.py` | How to reload nginx after certbot gets a certificate. Unset means `nginx -t` plus `systemctl reload nginx`. `""` skips the reload (the image sets this: `edgegate-apply` reloads). Any other value is run as a shell command. |
-| `EDGEGATE_FORCE_NATIVE` | `0` | `run.sh` | `1`: render and install from this checkout even on a host where `/srv/docker/hl-edgegate/.env` exists (normally `run.sh` hands off to the container there). |
+| `EDGEGATE_COMPOSE_DIR` | `/opt/hl-edgegate` | `run.sh` | Where the container's compose project (`compose.yml` + `.env`) lives. When its `.env` exists, `run.sh` hands off to the container. Unset, `/srv/docker/hl-edgegate` (the location earlier versions of this README gave) is also recognised. |
+| `EDGEGATE_FORCE_NATIVE` | `0` | `run.sh` | `1`: render and install from this checkout even on a host where the compose project's `.env` exists (normally `run.sh` hands off to the container there). |
+| `EDGEGATE_HOST_DIR` | `/root/HL-EdgeGate` | `compose.yml` | The host folder whose `Config/` and `Certs/` the container mounts. Set it in the compose `.env`. |
 | `EDGEGATE_NGINX_PID` | `/run/nginx.pid` | the certbot deploy hook | The pid file of the nginx to reload (tests). |
 
 | Command | Flags |
